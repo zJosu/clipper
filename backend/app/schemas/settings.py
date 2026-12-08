@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import Literal
 
 from pydantic import Field, model_validator
 
 from app.schemas.common import AspectRatio, Model, ReframeMethod, Resolution
+from app.schemas.composition import TimeRange
 from app.schemas.editing import SubtitleStyle
 
 
@@ -24,6 +26,11 @@ class GenerationSettings(Model):
     content_types: list[str] = Field(default_factory=list)  # e.g. ["news", "curiosities"]
     min_score: float = Field(default=40.0, ge=0, le=100)
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
+    # v2 — optional parts of the source to process (original video time). Empty → whole video.
+    ranges: list[TimeRange] = Field(default_factory=list, max_length=20)
+    auto_hook: bool = True  # AI hook text overlay at the start of each clip (editable/removable)
+    auto_zoom: bool = True  # AI punch-in zoom suggestions (editable/removable)
+    template_id: str | None = None  # brand template applied to new clips
 
     @model_validator(mode="after")
     def _check(self) -> GenerationSettings:
@@ -31,6 +38,10 @@ class GenerationSettings(Model):
             raise ValueError("max_duration must be greater than min_duration")
         if isinstance(self.clip_count, int) and not 1 <= self.clip_count <= 30:
             raise ValueError("clip_count must be 'auto' or between 1 and 30")
+        ordered = sorted(self.ranges, key=lambda r: r.start)
+        for a, b in itertools.pairwise(ordered):
+            if b.start < a.end:
+                raise ValueError("source ranges must not overlap")
         return self
 
 
@@ -60,3 +71,5 @@ class AppSettings(Model):
     whisper_model: str | None = None
     prefer_hw_encoder: bool = True
     auto_resume: bool = True
+    logo_variant: str = "a"  # v2: chosen Clipper logo variant (frontend renders it)
+    default_template_id: str | None = None

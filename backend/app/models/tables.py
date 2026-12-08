@@ -54,6 +54,9 @@ class Project(SQLModel, table=True):
     transcript_language: str | None = None
     has_speech: bool | None = None
     analysis_warnings: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    # v2: work↔original time map when only some ranges of the source were imported (SourceRangeMap[])
+    source_ranges: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON))
+    batch_id: str | None = Field(default=None, index=True)
     last_job_id: str | None = None
 
 
@@ -85,6 +88,12 @@ class Clip(SQLModel, table=True):
     subtitle_track: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))  # SubtitleTrack
     volume: float = 1.0
     export_settings: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # ExportSettings
+    # v2 composition (schemas/composition.py). NULL/empty segments → legacy single segment [start, end].
+    segments: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON))  # ClipSegment[]
+    overlays: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON))  # TextOverlay[]
+    zooms: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON))  # ZoomEvent[]
+    publish: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))  # PublishTexts
+    template_id: str | None = None
 
     # Human review
     reviewed: bool = False
@@ -141,3 +150,29 @@ class Upload(SQLModel, table=True):
     size_bytes: int = 0
     media_info: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))
     project_id: str | None = None
+
+
+class BrandTemplateRow(SQLModel, table=True):
+    __tablename__ = "brand_templates"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+    name: str
+    data: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # BrandTemplate
+    is_default: bool = False
+
+
+class Asset(SQLModel, table=True):
+    """User-uploaded brand asset (watermark image, intro/outro video or image) stored under data/assets/."""
+
+    __tablename__ = "assets"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    filename: str
+    path: str
+    kind: str  # "image" | "video"
+    width: int | None = None
+    height: int | None = None
+    duration: float | None = None

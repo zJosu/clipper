@@ -52,7 +52,44 @@ def reset_engine(url: str | None = None) -> Engine:
 def init_db() -> None:
     from app.models import tables  # noqa: F401  (register tables)
 
-    SQLModel.metadata.create_all(get_engine())
+    engine = get_engine()
+    SQLModel.metadata.create_all(engine)
+    migrate_add_missing_columns(engine)
+
+
+def migrate_add_missing_columns(engine: Engine) -> list[str]:
+    """Additive schema migration: ``create_all`` never alters existing tables, so columns added to the models
+    after a database was created are appended here with ``ALTER TABLE ADD COLUMN`` (nullable / server default).
+    Returns the list of ``table.column`` added. Never drops or rewrites data."""
+    from sqlalchemy import inspect, text
+
+    added: list[str] = []
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in SQLModel.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            existing = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in existing:
+                    continue
+                coltype = col.type.compile(dialect=engine.dialect)
+                default = ""
+                if not col.nullable:
+                    py_default = getattr(col.default, "arg", None)
+                    if isinstance(py_default, bool):
+                        default = f" NOT NULL DEFAULT {int(py_default)}"
+                    elif isinstance(py_default, (int, float)):
+                        default = f" NOT NULL DEFAULT {py_default}"
+                    elif isinstance(py_default, str):
+                        default = " NOT NULL DEFAULT '" + py_default.replace("'", "''") + "'"
+                conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {coltype}{default}'))
+                added.append(f"{table.name}.{col.name}")
+    if added:
+        import logging
+
+        logging.getLogger(__name__).info("database migrated", extra={"ctx": {"added_columns": added}})
+    return added
 
 
 @contextmanager

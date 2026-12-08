@@ -118,6 +118,22 @@ class ExportSettings(Model):
     include_attribution: bool = True
 
 
+class RenderSegment(Model):
+    start: float  # work/source time
+    end: float
+    transition_in: str = "none"  # TransitionType (see schemas/composition.py)
+    transition_duration: float = 0.3
+
+
+class RenderZoom(Model):
+    start: float  # output time
+    end: float
+    scale: float
+    x: float = 0.5
+    y: float = 0.45
+    ease: float = 0.25
+
+
 class RenderSpec(Model):
     """Everything needed to build one FFmpeg command for a clip (preview or export)."""
 
@@ -137,7 +153,20 @@ class RenderSpec(Model):
     fonts_dir: str | None = None
     volume: float = 1.0
     normalize_audio: bool = True
-    keep_segments: list[tuple[float, float]] | None = None  # clip-relative ranges kept (silence removal)
+    keep_segments: list[tuple[float, float]] | None = None  # LEGACY clip-relative ranges kept (silence removal)
+    # v2 composition — when ``segments`` is set it replaces start/end/keep_segments: the output is the segments
+    # (work/source time) concatenated in order; zooms/overlay ASS/keyframes are in output time.
+    segments: list[RenderSegment] | None = None
+    zooms: list[RenderZoom] = Field(default_factory=list)
+    watermark_path: str | None = None
+    watermark_position: str = "top_right"
+    watermark_scale: float = 0.18
+    watermark_opacity: float = 0.85
+    watermark_margin: float = 0.04
+    intro_path: str | None = None  # image or video bumper, scaled/padded to the output size
+    intro_duration: float | None = None
+    outro_path: str | None = None
+    outro_duration: float | None = None
     preview: bool = False  # lower quality / faster encoder settings
     encoder: Literal["h264_videotoolbox", "libx264"] = "h264_videotoolbox"
     video_bitrate_mbps: float | None = None

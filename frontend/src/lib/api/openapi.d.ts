@@ -757,6 +757,13 @@ export interface components {
              * @default true
              */
             auto_resume?: boolean;
+            /**
+             * Logo Variant
+             * @default a
+             */
+            logo_variant?: string;
+            /** Default Template Id */
+            default_template_id?: string | null;
         };
         /**
          * AspectRatio
@@ -885,6 +892,15 @@ export interface components {
             creator_notes: string;
             /** Attribution Text */
             attribution_text: string;
+            /** Segments */
+            segments: components["schemas"]["ClipSegment"][];
+            /** Overlays */
+            overlays: components["schemas"]["TextOverlay"][];
+            /** Zooms */
+            zooms: components["schemas"]["ZoomEvent"][];
+            publish: components["schemas"]["PublishTexts"] | null;
+            /** Template Id */
+            template_id: string | null;
             /** Preview Url */
             preview_url: string | null;
             /** Preview Stale */
@@ -925,6 +941,19 @@ export interface components {
             instruction_match?: number | null;
         };
         /**
+         * ClipSegment
+         * @description A kept piece of the working media, in work/source time. Output = segments concatenated in list order.
+         */
+        ClipSegment: {
+            /** Id */
+            id: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            transition_in?: components["schemas"]["Transition"];
+        };
+        /**
          * ClipSort
          * @enum {string}
          */
@@ -963,6 +992,15 @@ export interface components {
             attribution_text?: string | null;
             /** Hashtags */
             hashtags?: string[] | null;
+            /** Segments */
+            segments?: components["schemas"]["ClipSegment"][] | null;
+            /** Overlays */
+            overlays?: components["schemas"]["TextOverlay"][] | null;
+            /** Zooms */
+            zooms?: components["schemas"]["ZoomEvent"][] | null;
+            publish?: components["schemas"]["PublishTexts"] | null;
+            /** Template Id */
+            template_id?: string | null;
         };
         /** ContentTypeOption */
         ContentTypeOption: {
@@ -1118,6 +1156,20 @@ export interface components {
              */
             min_score?: number;
             subtitle_style?: components["schemas"]["SubtitleStyle"];
+            /** Ranges */
+            ranges?: components["schemas"]["TimeRange"][];
+            /**
+             * Auto Hook
+             * @default true
+             */
+            auto_hook?: boolean;
+            /**
+             * Auto Zoom
+             * @default true
+             */
+            auto_zoom?: boolean;
+            /** Template Id */
+            template_id?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1259,6 +1311,93 @@ export interface components {
              */
             detail?: string;
         };
+        /** OverlayStyle */
+        OverlayStyle: {
+            /**
+             * Preset
+             * @default hook_bold
+             * @enum {string}
+             */
+            preset?: "hook_bold" | "hook_box" | "label" | "outline" | "news" | "minimal";
+            /**
+             * Font Family
+             * @default Montserrat
+             */
+            font_family?: string;
+            /**
+             * Font Weight
+             * @default 900
+             */
+            font_weight?: number;
+            /**
+             * Font Size
+             * @default 84
+             */
+            font_size?: number;
+            /**
+             * Uppercase
+             * @default true
+             */
+            uppercase?: boolean;
+            /**
+             * Text Color
+             * @default #FFFFFF
+             */
+            text_color?: string;
+            /**
+             * Outline Color
+             * @default #000000
+             */
+            outline_color?: string;
+            /**
+             * Outline Width
+             * @default 6
+             */
+            outline_width?: number;
+            /**
+             * Shadow Depth
+             * @default 3
+             */
+            shadow_depth?: number;
+            /** Box Color */
+            box_color?: string | null;
+            /**
+             * Box Opacity
+             * @default 0.85
+             */
+            box_opacity?: number;
+            /**
+             * Accent Color
+             * @default #8B5CF6
+             */
+            accent_color?: string;
+            /**
+             * Max Width
+             * @default 0.86
+             */
+            max_width?: number;
+            /**
+             * Align
+             * @default center
+             * @enum {string}
+             */
+            align?: "left" | "center" | "right";
+        };
+        /** PlatformText */
+        PlatformText: {
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Caption
+             * @default
+             */
+            caption?: string;
+            /** Hashtags */
+            hashtags?: string[];
+        };
         /** ProbeRequest */
         ProbeRequest: {
             /** Url */
@@ -1338,6 +1477,8 @@ export interface components {
             analysis_warnings: string[];
             /** Source Video Url */
             source_video_url: string | null;
+            /** Source Ranges */
+            source_ranges: components["schemas"]["SourceRangeMap"][];
             last_job?: components["schemas"]["JobRead"] | null;
         };
         /**
@@ -1383,6 +1524,24 @@ export interface components {
             /** Instructions */
             instructions?: string | null;
             settings?: components["schemas"]["GenerationSettings"] | null;
+        };
+        /** PublishTexts */
+        PublishTexts: {
+            /** Language */
+            language?: string | null;
+            youtube?: components["schemas"]["PlatformText"];
+            tiktok?: components["schemas"]["PlatformText"];
+            instagram?: components["schemas"]["PlatformText"];
+            /**
+             * Generated
+             * @default false
+             */
+            generated?: boolean;
+            /**
+             * Edited
+             * @default false
+             */
+            edited?: boolean;
         };
         /** ReanalyzeRequest */
         ReanalyzeRequest: {
@@ -1581,6 +1740,19 @@ export interface components {
             }[];
         };
         /**
+         * SourceRangeMap
+         * @description One piece of the working media: work time [work_start, work_start+duration) ↔ original time
+         *     [orig_start, orig_start+duration). Pieces are contiguous in work time and ordered.
+         */
+        SourceRangeMap: {
+            /** Work Start */
+            work_start: number;
+            /** Orig Start */
+            orig_start: number;
+            /** Duration */
+            duration: number;
+        };
+        /**
          * SourceType
          * @enum {string}
          */
@@ -1751,6 +1923,56 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * TextOverlay
+         * @description On-screen text (hook, label, call to action) rendered with libass; text supports *word* accents.
+         */
+        TextOverlay: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @default text
+             * @enum {string}
+             */
+            kind?: "hook" | "text" | "cta";
+            /** Text */
+            text: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /**
+             * X
+             * @default 0.5
+             */
+            x?: number;
+            /**
+             * Y
+             * @default 0.2
+             */
+            y?: number;
+            style?: components["schemas"]["OverlayStyle"];
+            /**
+             * Animation
+             * @default pop
+             * @enum {string}
+             */
+            animation?: "none" | "pop" | "fade" | "slide_up" | "typewriter";
+            /**
+             * Origin
+             * @default user
+             * @enum {string}
+             */
+            origin?: "ai" | "user" | "template";
+        };
+        /** TimeRange */
+        TimeRange: {
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+        };
         /** Transcript */
         Transcript: {
             /**
@@ -1766,6 +1988,23 @@ export interface components {
             duration: number;
             /** Segments */
             segments?: components["schemas"]["Segment"][];
+        };
+        /**
+         * Transition
+         * @description Effect applied around the cut INTO a segment (no time overlap, durations unchanged).
+         */
+        Transition: {
+            /**
+             * Type
+             * @default none
+             * @enum {string}
+             */
+            type?: "none" | "fade_black" | "flash_white" | "zoom_punch" | "blur" | "glitch";
+            /**
+             * Duration
+             * @default 0.3
+             */
+            duration?: number;
         };
         /** UploadRead */
         UploadRead: {
@@ -1839,6 +2078,44 @@ export interface components {
             text: string;
             /** Probability */
             probability?: number | null;
+        };
+        /**
+         * ZoomEvent
+         * @description Punch-in zoom on the OUTPUT frame between [start, end] (output time), eased in/out.
+         */
+        ZoomEvent: {
+            /** Id */
+            id: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /**
+             * Scale
+             * @default 1.25
+             */
+            scale?: number;
+            /**
+             * X
+             * @default 0.5
+             */
+            x?: number;
+            /**
+             * Y
+             * @default 0.45
+             */
+            y?: number;
+            /**
+             * Ease
+             * @default 0.25
+             */
+            ease?: number;
+            /**
+             * Origin
+             * @default user
+             * @enum {string}
+             */
+            origin?: "ai" | "user";
         };
     };
     responses: never;

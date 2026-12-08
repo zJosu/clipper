@@ -151,6 +151,10 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   content_types: [],
   min_score: 40,
   subtitle_style: DEFAULT_SUBTITLE_STYLE,
+  ranges: [],
+  auto_hook: true,
+  auto_zoom: true,
+  template_id: null,
 };
 
 /** Mirrors ExportSettings() defaults in backend/app/schemas/editing.py. */

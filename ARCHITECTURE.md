@@ -446,3 +446,94 @@ Antes del primer keyframe y después del último se mantiene el valor extremo.
 ```
 Casos de prueba compartidos: `backend/tests/fixtures/geometry_cases.json` (generado por el backend y consumido por
 los tests del frontend).
+
+## 16. Versión 2 — "Clipper" (rangos, composición, textos, zooms, plantillas, lotes)
+
+Decidido con el usuario (2026-12-08): renombrar a **Clipper**; selección **opcional** de tramos de la fuente; editor
+con cortes, textos/ganchos, zooms y transiciones; textos de publicación por plataforma; plantillas de marca; lotes
+de URLs; varias propuestas de logo elegibles desde la app. Contratos en `backend/app/schemas/composition.py`
+(+ campos aditivos en `settings.py`, `api.py`, `editing.RenderSpec`, `models/tables.py`; migración aditiva
+automática en `db.migrate_add_missing_columns`). Tipos TS espejo en `frontend/src/lib/api/types.ts`.
+
+### 16.1 Tiempos
+- **Tiempo de trabajo (work)**: el del medio importado. Si el usuario eligió tramos, el medio de trabajo es la
+  concatenación de esos tramos y `Project.source_ranges: SourceRangeMap[]` traduce work → original (para mostrar
+  timestamps originales y en la atribución). Sin tramos: `[]` (identidad).
+- **Tiempo de salida (output)**: el del clip renderizado = segmentos concatenados. `reframe.keyframes[].t`,
+  `subtitle_track.cues`, `overlays`, `zooms` se guardan en tiempo de salida.
+- Las transiciones NO cambian duraciones (se aplican alrededor del corte, sin solapamiento).
+
+### 16.2 Remapeo al cambiar segmentos (backend `services/timeline.py` ⇄ frontend `lib/timeline.ts`)
+```
+offsets o_i = Σ_{k<i} (end_k - start_k);  total = Σ d_i
+out→src(t): i = último con o_i ≤ t (t = total → último segmento); src = start_i + (t - o_i)
+src→out(s, segs): primer i (en orden) con start_i ≤ s < end_i → o_i + (s - start_i); si ninguno → None (descartar)
+Remapeo de un elemento [a, b] (old → new):
+  a' = src→out(out→src_old(a), new); si None → descartar
+  b' = min(a' + (b - a), fin del segmento nuevo que contiene a');  si b' - a' < 0.2 → descartar
+  Overlays kind="hook" con a == 0 quedan anclados en 0 (duración conservada, recortada a total).
+  Cues con palabras: cada palabra se remapea como punto (start) con su duración; se descartan las no mapeables;
+  cue = [min start, max end] de las restantes. Keyframes: se remapea t; si no queda ninguno → uno en t=0 con
+  la x,y del primer keyframe original. Todo ordenado y redondeado a 1e-3.
+```
+Casos compartidos: `backend/tests/fixtures/timeline_cases.json` (generados por el backend; el frontend los asserta).
+
+### 16.3 Zoom punch-in (backend `services/zoom.py` ⇄ frontend `lib/zoom.ts`)
+```
+smoothstep(u) = u²(3-2u), u ∈ [0,1]
+e_k(t) = 0 fuera de [start,end]; rampa smoothstep de 0→1 en [start, start+ease], 1 en medio, 1→0 en [end-ease, end]
+(ease se limita a (end-start)/2)
+z(t) = 1 + max_k (scale_k - 1)·e_k(t);  el evento activo con mayor (scale-1)·e define el centro (x, y)
+Ventana visible del frame de salida W×H: ancho W/z, alto H/z, esquina = (x·W·(1-1/z), y·H·(1-1/z))
+```
+Se aplica sobre el frame ya reencuadrado (después del crop/escala de §7) y antes de subtítulos/overlays (los textos
+no se escalan). Casos compartidos: `backend/tests/fixtures/zoom_cases.json`.
+
+### 16.4 Transiciones (sin solape, alrededor del corte en tiempo de salida c, duración d)
+- `fade_black`: fundido a negro de [c-d/2, c] + desde negro [c, c+d/2]; audio con caída equivalente.
+- `flash_white`: blanco con alfa triangular 0→1→0 en [c-d/2, c+d/2] (pico en c).
+- `zoom_punch`: zoom extra 1.15→1 con smoothstep en [c, c+d] (combina con z(t) multiplicando).
+- `blur`: desenfoque que sube hasta el corte y baja después en [c-d/2, c+d/2].
+- `glitch`: desplazamiento RGB + jitter horizontal breve en [c-d/2, c+d/2].
+- Siempre: micro-fade de audio de 10 ms en cada corte (sin clics).
+El editor web aproxima cada transición con CSS (opacidad/filtros/transform) y el render real es la referencia.
+
+### 16.5 Textos en pantalla (overlays)
+ASS generado junto con los subtítulos en un único archivo (estilos separados). Posición `\an5\pos(x·W, y·H)`,
+ajuste de línea manual por ancho estimado (`max_width·W`) con el mismo algoritmo en `lib/overlay-layout.ts`
+(métrica: anchura media por carácter por familia/peso, tabla compartida en `backend/tests/fixtures/
+overlay_wrap_cases.json`). `*palabra*` → color `accent_color`. Animaciones: `pop` (escala 70→100 % en 150 ms + fade),
+`fade` (250 ms), `slide_up` (\move 40 px + fade), `typewriter` (revelado progresivo por carácter). Presets:
+hook_bold, hook_box, label, outline, news, minimal.
+
+### 16.6 Automatismos (al seleccionar clips; todos editables/eliminables)
+- **Gancho IA** (`auto_hook`): una petición LLM por proyecto genera para cada clip un texto ≤ 8 palabras en el
+  idioma del clip → `TextOverlay(kind="hook", origin="ai", start=0, end=hook_duration)`.
+- **Zooms IA** (`auto_zoom`): ≤ 3 por clip en momentos de énfasis (picos de sonoridad, exclamaciones, cifras,
+  frase gancho), separados ≥ 4 s, escala 1.15–1.3, 1.2–2.5 s, centro = punto de interés.
+- **Eliminación de silencios**: produce segmentos visibles en el editor (en vez de un filtro oculto).
+- **Plantilla de marca**: estilo de subtítulos, estilo/animación/duración del gancho, método de reencuadre,
+  transición por defecto, zoom auto, marca de agua, intro/outro.
+
+### 16.7 Tramos de la fuente (opcional)
+- UI: interruptor "Process only part of the video" (desactivado por defecto) → timeline con miniaturas
+  (storyboard) y capítulos; varios tramos; duración total seleccionada.
+- YouTube: yt-dlp `download_ranges` descarga solo esos tramos (piezas) → concatenación sin recodificar cuando es
+  posible → `source_ranges` con los desfases reales medidos (ffprobe) de cada pieza.
+- Local: piezas con FFmpeg (precisión de desfase < 0.1 s).
+- `media_key` incluye el hash de los tramos. Los límites entre piezas son cortes duros: ningún clip propuesto los
+  cruza.
+
+### 16.8 Endpoints nuevos (Apéndice C)
+| Método y ruta | Cuerpo | Respuesta |
+|---|---|---|
+| `POST /api/sources/storyboard` | `StoryboardRequest` | `Storyboard` |
+| `POST /api/projects/batch` | `BatchProjectCreate` | `BatchProjectResult` (201) |
+| `GET/POST /api/templates` · `GET/PUT/DELETE /api/templates/{id}` | `TemplateWrite` | `BrandTemplateRead[]` / `BrandTemplateRead` |
+| `POST /api/templates/apply` | `ApplyTemplateRequest` | `ClipRead[]` |
+| `PUT /api/assets?filename=` (binario crudo) · `GET /api/assets` · `DELETE /api/assets/{id}` | – | `AssetRead` / `AssetRead[]` |
+| `POST /api/clips/{id}/publish-texts` | `PublishTextsRequest` | `ClipRead` |
+| `POST /api/projects/{id}/publish-texts` | `PublishTextsRequest` | `JobRead` (kind `publish_texts`) |
+| `POST /api/clips/{id}/suggest-hook` | – | `{"text": str, "alternatives": [str]}` |
+| `POST /api/clips/{id}/suggest-zooms` | – | `ZoomEvent[]` (no se guardan) |
+| `GET /api/media/assets/{id}` · `GET /api/media/storyboards/{key}/{file}` | – | imagen/vídeo |

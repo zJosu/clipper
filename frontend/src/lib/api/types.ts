@@ -358,6 +358,11 @@ export interface GenerationSettings {
   /** 0–100 */
   min_score: number;
   subtitle_style: SubtitleStyle;
+  /** v2: optional parts of the source to process (original video time). Empty → whole video. */
+  ranges: TimeRange[];
+  auto_hook: boolean;
+  auto_zoom: boolean;
+  template_id: string | null;
 }
 
 export interface AppSettings {
@@ -368,6 +373,8 @@ export interface AppSettings {
   whisper_model: string | null;
   prefer_hw_encoder: boolean;
   auto_resume: boolean;
+  logo_variant: string;
+  default_template_id: string | null;
 }
 
 // --------------------------------------------------------------------------- api.py: errors
@@ -500,6 +507,8 @@ export interface ProjectRead extends ProjectSummary {
   analysis_warnings: string[];
   /** backend media path for the imported file — wrap with mediaUrl() */
   source_video_url: string | null;
+  /** work↔original time map ([] or one piece = whole video) */
+  source_ranges: SourceRangeMap[];
   last_job: JobRead | null;
 }
 
@@ -530,6 +539,11 @@ export interface ClipRead {
   reviewed: boolean;
   creator_notes: string;
   attribution_text: string;
+  segments: ClipSegment[];
+  overlays: TextOverlay[];
+  zooms: ZoomEvent[];
+  publish: PublishTexts | null;
+  template_id: string | null;
   preview_url: string | null;
   /** current settings differ from the rendered preview */
   preview_stale: boolean;
@@ -566,6 +580,11 @@ export interface ClipUpdate {
   creator_notes?: string | null;
   attribution_text?: string | null;
   hashtags?: string[] | null;
+  segments?: ClipSegment[] | null;
+  overlays?: TextOverlay[] | null;
+  zooms?: ZoomEvent[] | null;
+  publish?: PublishTexts | null;
+  template_id?: string | null;
 }
 
 export interface RegenerateSubtitlesRequest {
@@ -696,3 +715,189 @@ export type WsEvent =
   | { type: "ping"; data: Record<string, unknown> };
 
 export type WsEventOf<T extends WsEventType> = Extract<WsEvent, { type: T }>;
+
+
+// --------------------------------------------------------------------------- v2 composition
+// Time conventions: see backend/app/schemas/composition.py and ARCHITECTURE §16.
+
+export interface TimeRange {
+  start: number;
+  end: number;
+}
+
+export interface SourceRangeMap {
+  work_start: number;
+  orig_start: number;
+  duration: number;
+}
+
+export interface StoryboardFrame {
+  t: number;
+  url: string;
+}
+
+export interface Chapter {
+  title: string;
+  start: number;
+  end: number;
+}
+
+export interface Storyboard {
+  duration: number;
+  frames: StoryboardFrame[];
+  chapters: Chapter[];
+}
+
+export interface StoryboardRequest {
+  url?: string | null;
+  upload_id?: string | null;
+  count?: number;
+}
+
+export type TransitionType = "none" | "fade_black" | "flash_white" | "zoom_punch" | "blur" | "glitch";
+
+export interface Transition {
+  type: TransitionType;
+  duration: number;
+}
+
+export interface ClipSegment {
+  id: string;
+  start: number;
+  end: number;
+  transition_in: Transition;
+}
+
+export interface ZoomEvent {
+  id: string;
+  start: number;
+  end: number;
+  scale: number;
+  x: number;
+  y: number;
+  ease: number;
+  origin: "ai" | "user";
+}
+
+export type OverlayPresetId = "hook_bold" | "hook_box" | "label" | "outline" | "news" | "minimal";
+export type OverlayAnimation = "none" | "pop" | "fade" | "slide_up" | "typewriter";
+
+export interface OverlayStyle {
+  preset: OverlayPresetId;
+  font_family: string;
+  font_weight: number;
+  font_size: number;
+  uppercase: boolean;
+  text_color: string;
+  outline_color: string;
+  outline_width: number;
+  shadow_depth: number;
+  box_color: string | null;
+  box_opacity: number;
+  accent_color: string;
+  max_width: number;
+  align: "left" | "center" | "right";
+}
+
+export interface TextOverlay {
+  id: string;
+  kind: "hook" | "text" | "cta";
+  text: string;
+  start: number;
+  end: number;
+  x: number;
+  y: number;
+  style: OverlayStyle;
+  animation: OverlayAnimation;
+  origin: "ai" | "user" | "template";
+}
+
+export type WatermarkPosition = "top_left" | "top_right" | "bottom_left" | "bottom_right" | "center";
+
+export interface Watermark {
+  asset_id: string;
+  position: WatermarkPosition;
+  scale: number;
+  opacity: number;
+  margin: number;
+}
+
+export interface Bumper {
+  asset_id: string;
+  duration: number;
+}
+
+export interface BrandTemplate {
+  name: string;
+  subtitle_style: SubtitleStyle;
+  hook_style: OverlayStyle;
+  hook_animation: OverlayAnimation;
+  hook_duration: number;
+  reframe_method: ReframeMethod | null;
+  default_transition: Transition;
+  auto_zoom: boolean;
+  watermark: Watermark | null;
+  intro: Bumper | null;
+  outro: Bumper | null;
+}
+
+export interface BrandTemplateRead extends BrandTemplate {
+  id: string;
+  is_default: boolean;
+}
+
+export interface TemplateWrite extends BrandTemplate {
+  is_default?: boolean;
+}
+
+export interface AssetRead {
+  id: string;
+  filename: string;
+  kind: "image" | "video";
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  url: string;
+}
+
+export interface PlatformText {
+  title: string;
+  caption: string;
+  hashtags: string[];
+}
+
+export interface PublishTexts {
+  language: string | null;
+  youtube: PlatformText;
+  tiktok: PlatformText;
+  instagram: PlatformText;
+  generated: boolean;
+  edited: boolean;
+}
+
+export interface PublishTextsRequest {
+  language?: string | null;
+  extra_instructions?: string;
+}
+
+export interface BatchProjectCreate {
+  urls: string[];
+  instructions?: string;
+  settings?: GenerationSettings;
+  rights_confirmation: RightsConfirmation;
+}
+
+export interface BatchItemError {
+  url: string;
+  error: ErrorInfo;
+}
+
+export interface BatchProjectResult {
+  projects: ProjectRead[];
+  errors: BatchItemError[];
+}
+
+export interface ApplyTemplateRequest {
+  template_id: string;
+  clip_ids: string[];
+}

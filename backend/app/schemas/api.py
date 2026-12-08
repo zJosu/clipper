@@ -18,6 +18,14 @@ from app.schemas.common import (
     SourceType,
     StageStatus,
 )
+from app.schemas.composition import (
+    BrandTemplate,
+    ClipSegment,
+    PublishTexts,
+    SourceRangeMap,
+    TextOverlay,
+    ZoomEvent,
+)
 from app.schemas.editing import ExportSettings, ReframePlan, SubtitleStyle, SubtitleTrack
 from app.schemas.media import Attribution, MediaInfo, RightsAssessment, RightsConfirmation, SourceMetadata
 from app.schemas.settings import GenerationSettings
@@ -143,6 +151,7 @@ class ProjectRead(ProjectSummary):
     has_speech: bool | None
     analysis_warnings: list[str]
     source_video_url: str | None  # media endpoint for the imported file
+    source_ranges: list[SourceRangeMap]  # work↔original time map ([] or one piece = whole video)
     last_job: JobRead | None = None
 
 
@@ -173,6 +182,12 @@ class ClipRead(Model):
     reviewed: bool
     creator_notes: str
     attribution_text: str
+    # v2 composition (see schemas/composition.py for time conventions)
+    segments: list[ClipSegment]  # never empty in responses (legacy clips → one segment [start, end])
+    overlays: list[TextOverlay]
+    zooms: list[ZoomEvent]
+    publish: PublishTexts | None
+    template_id: str | None
     preview_url: str | None
     preview_stale: bool  # current settings differ from the rendered preview
     thumbnail_url: str | None
@@ -207,6 +222,13 @@ class ClipUpdate(Model):
     creator_notes: str | None = Field(default=None, max_length=10000)
     attribution_text: str | None = Field(default=None, max_length=4000)
     hashtags: list[str] | None = None
+    # v2: when segments change, the server remaps reframe keyframes / cues / overlays / zooms through source time
+    # unless the same request also provides those tracks explicitly (then they are taken as-is, in output time).
+    segments: list[ClipSegment] | None = Field(default=None, min_length=1, max_length=60)
+    overlays: list[TextOverlay] | None = Field(default=None, max_length=40)
+    zooms: list[ZoomEvent] | None = Field(default=None, max_length=60)
+    publish: PublishTexts | None = None
+    template_id: str | None = None
 
 
 class RegenerateSubtitlesRequest(Model):
@@ -270,3 +292,30 @@ class WsEvent(Model):
         "ping",  # keep-alive sent by the server every 20 s; clients ignore it
     ]
     data: dict[str, Any]
+
+
+# --------------------------------------------------------------------------- v2: batch, templates
+class BatchProjectCreate(Model):
+    urls: list[str] = Field(min_length=1, max_length=50)
+    instructions: str = Field(default="", max_length=4000)
+    settings: GenerationSettings = Field(default_factory=GenerationSettings)
+    rights_confirmation: RightsConfirmation  # applied to every URL (each one is still validated)
+
+
+class BatchItemError(Model):
+    url: str
+    error: ErrorInfo
+
+
+class BatchProjectResult(Model):
+    projects: list[ProjectRead]
+    errors: list[BatchItemError]
+
+
+class ApplyTemplateRequest(Model):
+    template_id: str
+    clip_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class TemplateWrite(BrandTemplate):
+    is_default: bool = False

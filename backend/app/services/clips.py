@@ -59,6 +59,7 @@ from app.schemas.api import (
     StageState,
 )
 from app.schemas.common import ClipOrigin, ClipStatus, JobKind, JobStatus, ProjectStatus, SourceType
+from app.schemas.composition import ClipSegment, PublishTexts, SourceRangeMap, TextOverlay, ZoomEvent
 from app.schemas.editing import ExportSettings, ReframePlan, RenderSpec, SubtitleStyle, SubtitleTrack
 from app.schemas.media import Attribution, MediaInfo, RightsAssessment, RightsConfirmation, SourceMetadata
 from app.schemas.settings import AppSettings, GenerationSettings
@@ -103,6 +104,21 @@ def _parse[M: BaseModel](model: type[M], raw: Any) -> M | None:
     except ValidationError as exc:
         log.warning("invalid stored value", extra=ctx(model=model.__name__, error=str(exc)[:500]))
         return None
+
+
+def _parse_list[M: BaseModel](model: type[M], raw: Any) -> list[M]:
+    out: list[M] = []
+    for item in raw or []:
+        parsed = _parse(model, item)
+        if parsed is not None:
+            out.append(parsed)
+    return out
+
+
+def clip_segments(clip: Clip) -> list[ClipSegment]:
+    """v2 segments of a clip; legacy clips (no stored segments) are one segment [start, end]."""
+    segs = _parse_list(ClipSegment, clip.segments)
+    return segs or [ClipSegment(id="s1", start=clip.start, end=clip.end)]
 
 
 def _file_exists(path: str | None) -> bool:
@@ -438,6 +454,7 @@ def project_to_read(project: Project, clip_count: int, last_job: Job | None = No
         has_speech=project.has_speech,
         analysis_warnings=list(project.analysis_warnings or []),
         source_video_url=source,
+        source_ranges=_parse_list(SourceRangeMap, project.source_ranges),
         last_job=job_to_read(last_job) if last_job else None,
     )
 
@@ -497,6 +514,11 @@ def clip_to_read(clip: Clip, project: Project | None) -> ClipRead:
         reviewed=clip.reviewed,
         creator_notes=clip.creator_notes,
         attribution_text=clip.attribution_text,
+        segments=clip_segments(clip),
+        overlays=_parse_list(TextOverlay, clip.overlays),
+        zooms=_parse_list(ZoomEvent, clip.zooms),
+        publish=_parse(PublishTexts, clip.publish),
+        template_id=clip.template_id,
         preview_url=preview_url,
         preview_stale=preview_is_stale(clip, project) if project else True,
         thumbnail_url=thumb_url,
