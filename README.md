@@ -1,4 +1,4 @@
-# ClipStudio AI
+# Clipper
 
 Aplicación web **local** para convertir vídeos horizontales (YouTube autorizado o archivos propios) en clips
 verticales listos para **YouTube Shorts, TikTok e Instagram Reels**. Entiende el contenido (transcripción +
@@ -50,20 +50,19 @@ Si arrancas el backend a mano (`uv run uvicorn app.main:app --port N`) con la in
 
 ## Uso
 
-1. **Nuevo proyecto**: pega una URL de YouTube o arrastra un archivo de vídeo.
-2. Revisa los metadatos, la licencia detectada y **declara la base de autorización** (contenido propio, permiso
-   explícito, Creative Commons, dominio público u otra). La app nunca asume derechos.
-3. Opcional: escribe instrucciones para la IA (p. ej. *"Busca únicamente noticias y novedades confirmadas"*) y
-   ajusta la configuración avanzada (nº de clips, duración, formato, resolución, idiomas, subtítulos, silencios,
-   método de reencuadre, tipos de contenido, relevancia mínima).
-4. **Generate clips**: el pipeline muestra el progreso real de cada etapa y se puede cancelar.
-5. **Resultados**: galería de clips verticales con preview, puntuaciones y justificación. Ordena, filtra,
-   aprueba o descarta.
-6. **Editor**: ajusta inicio/fin sobre la forma de onda, el encuadre (Smart, Center, Fit, Split, Manual con
-   keyframes), subtítulos y estilos, volumen y ajustes de exportación. "Render preview" genera la vista previa
-   real con FFmpeg.
-7. **Revisión humana y exportación**: marca el clip como revisado, añade tu narración/análisis y la atribución,
-   y exporta MP4 1080×1920 (+ SRT/ASS y archivo de atribución). Exportación individual o por lotes.
+![Inicio de Clipper con miniaturas del vídeo y del clip](docs/screenshots/desktop/home.webp)
+
+1. **Importa la fuente.** Pega un enlace de YouTube en la barra de inicio, suelta un vídeo local o usa el botón de archivo. También puedes pegar varios enlaces, uno por línea, para revisar un lote.
+2. **Revisa los derechos.** Comprueba los metadatos y declara tu base de autorización. Para un lote, revisa las filas antes de crear los proyectos.
+3. **Elige qué analizar.** Tras añadir la fuente aparecen las instrucciones, los tramos opcionales y los ajustes de generación. Puedes seleccionar capítulos o marcar intervalos sobre el storyboard. Por defecto se procesa el vídeo entero.
+4. **Genera los clips.** Pulsa **Generate clips** para ver el progreso por etapa. **Queue** permite seguir los trabajos, cancelarlos y reintentar los que lo admiten.
+5. **Revisa los resultados.** Escucha las propuestas, consulta sus puntuaciones, abre la fuente o la transcripción y decide qué clips conservar. **Library** reúne clips de todos tus proyectos.
+6. **Edita y exporta.** En el editor puedes dividir o reordenar fragmentos, ajustar encuadre, transiciones, zoom, subtítulos y textos, y deshacer los cambios. **Render preview** genera una vista con FFmpeg. Revisa el clip y su atribución antes de exportar MP4 y subtítulos. También puedes preparar los textos de publicación por plataforma.
+7. **Reutiliza tu marca.** Crea una plantilla en **Templates** con tu marca de agua, intro y outro y aplícala a los clips seleccionados.
+
+El tema inicial es claro. Puedes elegir otro tema y una de las cuatro variantes del logo en **Settings → Appearance**. El editor utiliza un fondo oscuro para que puedas juzgar el vídeo con la misma referencia visual en ambos temas.
+
+[Ver todas las pantallas en escritorio y móvil](docs/screenshots/README.md)
 
 ## Configuración
 
@@ -90,29 +89,31 @@ Ver [ARCHITECTURE.md](ARCHITECTURE.md). Resumen:
 ./scripts/fetch_test_media.sh   # descarga vídeos de prueba CC BY (Blender Foundation) en test-media/
 ```
 
-**E2E de la API** (`backend/scripts/e2e_api.py`): arranca **su propio** uvicorn con un directorio de datos aislado
-(`data/e2e` por defecto) y recorre subida local, vídeo sin diálogo, YouTube (probe, descarga y cancelación),
-edición + exportación, reinicio con `kill -9` y error de LLM. Usa un puerto libre (por defecto 8000, el mismo que
-la app, así que si la app está en marcha elige otro):
+El E2E de la API inicia su propio servidor. Desde la raíz del repositorio, este ejemplo usa un directorio dedicado que `--fresh` puede vaciar.
 
 ```bash
-cd backend && uv run python scripts/e2e_api.py --port 8200 --fresh            # todos los escenarios
-cd backend && uv run python scripts/e2e_api.py --port 8200 local edit          # solo algunos
-cd backend && uv run python scripts/e2e_api.py --port 8200 youtube_full long   # opcionales (largos)
+cd backend
+uv run python scripts/e2e_api.py --fresh --port 8951 --data-dir ../data/redesign-e2e --media-dir /tmp/clipper-test-media
 ```
 
-**E2E de la interfaz** (`frontend/e2e/ui-flow.mjs`, Chrome real con Playwright; Playwright *no* es dependencia del
-proyecto, se instala aparte). El script lanza el backend en `--backend-port` (8100) con su propio directorio de datos;
-el frontend debe estar compilado contra ese puerto:
+El E2E de interfaz utiliza Chrome instalado en macOS, Playwright externo y un backend que arranca el propio script. Ejecuta el frontend desde una copia de pruebas si tienes otra instancia en marcha, para que ambas tengan su propio directorio `.next`. En esa copia, desde `frontend/`, compila y arranca el servidor.
 
 ```bash
-mkdir -p /tmp/pw && (cd /tmp/pw && npm init -y >/dev/null && npm i playwright)
-cd frontend && NEXT_PUBLIC_API_URL=http://127.0.0.1:8100 npx next build && npx next start -p 3100 &
-PLAYWRIGHT_DIR=/tmp/pw node e2e/ui-flow.mjs --out /tmp/ui-e2e \
-    --source-video /ruta/tears_3min.mov --second-video /ruta/bbb_1min.mov
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8950 npm run build
+npm run start -- -p 3950
 ```
 
-Después vuelve a compilar con `./scripts/start.sh` (detecta que el build apunta a otro puerto y recompila).
+Desde otra terminal, en `frontend/`, ejecuta el recorrido con tus rutas de prueba. La cabecera de [ui-flow.mjs](frontend/e2e/ui-flow.mjs) explica cómo preparar las dos imágenes de plantilla y el directorio externo de Playwright.
+
+```bash
+PLAYWRIGHT_DIR=/tmp/pw node e2e/ui-flow.mjs \
+  --frontend http://127.0.0.1:3950 --backend-port 8950 \
+  --data-dir ../data/redesign-ui --out /tmp/clipper-ui \
+  --source-video /ruta/tears_3min.mov --second-video /ruta/bbb_1min.mov \
+  --full-video ../test-media/tears_of_steel_720p.mov --assets-dir /ruta/assets
+```
+
+El informe queda en `/tmp/clipper-ui/report.json` y las capturas en `/tmp/clipper-ui/shots/`. Tras completar el recorrido, `--only screens` permite repetir la revisión de ambas anchuras con los mismos datos y directorio de salida.
 
 ## Solución de problemas
 

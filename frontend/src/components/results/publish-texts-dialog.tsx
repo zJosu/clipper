@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Loader2, Save, Sparkles } from "lucide-react";
+import { AlertTriangle, Loader2, Save, PencilLine } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 
@@ -213,7 +213,7 @@ export function PublishTextsDialog({
             />
           </div>
           <Button variant="secondary" onClick={runGenerate} disabled={busy}>
-            {generate.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+            {generate.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <PencilLine aria-hidden />}
             {generate.isPending ? "Generating…" : draft.generated || dirty ? "Regenerate with AI" : "Generate with AI"}
           </Button>
         </div>

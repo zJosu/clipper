@@ -12,7 +12,7 @@ import { useTheme } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
 
 /**
- * Logo variant picker (each variant at favicon 16 px, sidebar 28 px and large sizes) and theme.
+ * Logo variant picker (each variant at favicon 16 px, navigation 28 px and large sizes) and theme.
  * The logo is saved right away (PUT /api/settings with only `logo_variant` changed) and applied app-wide.
  */
 export function AppearancePanel({
@@ -51,7 +51,7 @@ export function AppearancePanel({
           <p className="text-sm font-medium" id="logo-picker-label">
             Logo
           </p>
-          <p className="text-xs text-muted-foreground">Shown in the sidebar and as the browser tab icon.</p>
+          <p className="text-xs text-muted-foreground">Shown in the navigation and browser tab.</p>
         </div>
         <div role="radiogroup" aria-labelledby="logo-picker-label" className="grid gap-3 sm:grid-cols-2">
           {LOGO_VARIANTS.map((v) => {
@@ -100,7 +100,7 @@ export function AppearancePanel({
                     </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 rounded-lg border border-sidebar-border bg-sidebar px-2.5 py-2">
+                <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2">
                   <LogoMark variant={v} size={28} />
                   <Wordmark />
                 </div>
@@ -120,7 +120,7 @@ export function AppearancePanel({
           <p className="text-sm font-medium" id="theme-label">
             Theme
           </p>
-          <p className="text-xs text-muted-foreground">Stored in this browser.</p>
+          <p className="text-xs text-muted-foreground">Saved in this browser. The clip editor always uses dark mode.</p>
         </div>
         <div role="radiogroup" aria-labelledby="theme-label" className="inline-flex rounded-lg border border-border bg-surface-2/40 p-0.5">
           {(

@@ -106,7 +106,7 @@ export function TemplatePreview({
   return (
     <div className={cn("space-y-2", className)}>
       <div
-        className="relative overflow-hidden rounded-xl border border-border bg-[linear-gradient(160deg,#3b3355_0%,#1f2937_45%,#0f172a_100%)] shadow-lg"
+        className="relative overflow-hidden rounded-xl border border-border bg-stone-800"
         style={{ width, height }}
         role="img"
         aria-label={`Preview of the ${template.name || "template"} style`}

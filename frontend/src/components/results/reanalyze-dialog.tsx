@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Loader2, Sparkles } from "lucide-react";
+import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import { useId, useState } from "react";
 
 import { InstructionsField } from "@/components/dashboard/instructions-field";
@@ -83,7 +83,7 @@ function ReanalyzeForm({ project, onDone }: { project: ProjectRead; onDone: () =
           Cancel
         </Button>
         <Button onClick={submit} disabled={reanalyze.isPending || settings.max_duration <= settings.min_duration}>
-          {reanalyze.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+          {reanalyze.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
           Re-analyze
         </Button>
       </DialogFooter>
@@ -98,7 +98,7 @@ export function ReanalyzeDialog({ project, disabled }: { project: ProjectRead; d
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" disabled={disabled}>
-          <Sparkles aria-hidden />
+          <RefreshCw aria-hidden />
           Re-analyze
         </Button>
       </DialogTrigger>

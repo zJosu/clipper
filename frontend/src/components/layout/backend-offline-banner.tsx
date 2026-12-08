@@ -40,7 +40,7 @@ export function BackendOfflineBanner() {
 
   return (
     <div
-      className="sticky top-14 z-20 flex animate-fade-in items-center gap-3 border-b border-destructive/25 bg-[color-mix(in_oklab,var(--background)_88%,var(--destructive))] px-4 py-2 text-sm backdrop-blur-md md:top-0 md:px-8"
+      className="sticky top-[var(--nav-height)] z-20 flex animate-fade-in items-center gap-3 border-b border-destructive/25 bg-[color-mix(in_oklab,var(--background)_88%,var(--destructive))] px-4 py-2 text-sm md:px-8"
     >
       <ServerOff className="size-4 shrink-0 text-destructive" aria-hidden />
       <p className="min-w-0 flex-1">

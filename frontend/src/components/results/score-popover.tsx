@@ -30,7 +30,7 @@ export function ScorePopover({ scores, className }: { scores: ClipScores; classN
           aria-label={`Score ${Math.round(scores.overall)} of 100 — show breakdown`}
           className={cn("rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50", className)}
         >
-          <ScoreBadge score={scores.overall} size="sm" className="cursor-pointer bg-background/85 backdrop-blur transition-colors hover:brightness-125" />
+          <ScoreBadge score={scores.overall} size="sm" className="cursor-pointer bg-card transition-colors hover:brightness-125" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 gap-3 p-3.5">

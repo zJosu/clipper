@@ -97,7 +97,7 @@ describe("logo artwork", () => {
         expect(svg.endsWith("</svg>")).toBe(true);
         // every referenced id is defined
         for (const [, id] of svg.matchAll(/url\(#([^)]+)\)/g)) expect(svg).toContain(`id="${id}"`);
-        if (mode === "tile") expect(svg).toContain("#a78bfa");
+        if (mode === "tile") expect(svg).toContain("#191917");
         else expect(svg).toContain("currentColor");
       }
     }

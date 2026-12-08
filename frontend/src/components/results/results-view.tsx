@@ -11,10 +11,8 @@ import {
   MicOff,
   MoreHorizontal,
   Scale,
-  Sparkles,
   Trash2,
   Video,
-  Waves,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -36,7 +34,6 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { JobRead, ProjectRead } from "@/lib/api/types";
 import { formatDuration, relativeTime } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 import { ClipsTab } from "./clips-tab";
 import { ReanalyzeDialog } from "./reanalyze-dialog";
@@ -44,27 +41,6 @@ import { RightsTab } from "./rights-tab";
 import { SourceTab } from "./source-tab";
 
 type Tab = "clips" | "source" | "rights";
-
-function SelectionModeBadge({ mode }: { mode: ProjectRead["selection_mode"] }) {
-  if (!mode) return null;
-  const ai = mode === "ai";
-  return (
-    <span
-      className={cn(
-        "inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[11px] font-medium",
-        ai ? "border-primary/30 bg-primary/10 text-primary" : "border-border bg-muted/60 text-muted-foreground",
-      )}
-      title={
-        ai
-          ? "Clips were selected by the local LLM from the transcript and visual signals"
-          : "Clips were selected from audio/visual signals only, without the LLM"
-      }
-    >
-      {ai ? <Sparkles className="size-3" aria-hidden /> : <Waves className="size-3" aria-hidden />}
-      {ai ? "AI" : "Signals only"}
-    </span>
-  );
-}
 
 function Fact({ icon: Icon, children }: { icon: typeof Clock; children: ReactNode }) {
   return (
@@ -101,8 +77,7 @@ export function ResultsView({ project, job }: { project: ProjectRead; job: JobRe
           />
           <div className="min-w-0 flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="min-w-0 text-xl font-semibold tracking-tight sm:text-2xl">{project.title}</h1>
-              <SelectionModeBadge mode={project.selection_mode} />
+              <h1 className="min-w-0 text-3xl font-bold leading-tight tracking-[-.05em] sm:text-4xl">{project.title}</h1>
             </div>
             {project.author ? (
               <p className="text-sm text-muted-foreground">

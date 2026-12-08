@@ -33,7 +33,7 @@ export function ProjectCard({ project, onDelete, className }: ProjectCardProps) 
     <article
       className={cn(
         "group relative flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-[border-color,transform,box-shadow] duration-200",
-        "hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-lg hover:shadow-black/20 focus-within:border-primary/40",
+        "hover:border-foreground/30 focus-within:border-primary/40",
         className,
       )}
     >
@@ -45,7 +45,7 @@ export function ProjectCard({ project, onDelete, className }: ProjectCardProps) 
           imgClassName="transition-transform duration-300 group-hover:scale-[1.03]"
         />
         <div className="absolute top-2 left-2">
-          <StatusBadge status={project.status} className="bg-background/80 backdrop-blur" />
+          <StatusBadge status={project.status} className="bg-card" />
         </div>
         {project.duration ? (
           <span className="absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10.5px] text-white tabular-nums">
@@ -53,8 +53,8 @@ export function ProjectCard({ project, onDelete, className }: ProjectCardProps) 
           </span>
         ) : null}
       </div>
-      <div className="flex flex-1 flex-col gap-1.5 p-3">
-        <h3 className="line-clamp-2 text-sm font-medium leading-snug">
+      <div className="flex flex-1 flex-col gap-2 p-4">
+        <h3 className="break-words text-base font-semibold leading-snug">
           <Link href={href} className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">
             {project.title}
           </Link>
@@ -78,7 +78,7 @@ export function ProjectCard({ project, onDelete, className }: ProjectCardProps) 
         <div className="absolute top-2 right-2 z-10 opacity-100 transition-opacity duration-150 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100 has-[[data-state=open]]:opacity-100">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="secondary" size="icon-sm" aria-label={`Actions for ${project.title}`} className="bg-background/80 backdrop-blur">
+              <Button variant="secondary" size="icon-sm" aria-label={`Actions for ${project.title}`} className="bg-card">
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>

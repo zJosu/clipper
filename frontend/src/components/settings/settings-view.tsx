@@ -271,7 +271,7 @@ function SettingsForm({ server }: { server: AppSettings }) {
         }`}
         aria-hidden={!dirty}
       >
-        <div className="flex items-center gap-3 rounded-xl border border-border bg-popover/95 py-1.5 pr-1.5 pl-4 shadow-2xl shadow-black/40 backdrop-blur">
+        <div className="flex items-center gap-3 rounded-xl border border-border bg-popover py-1.5 pr-1.5 pl-4">
           <p className="text-sm">{invalid ? "Max duration must exceed min duration" : "Unsaved changes"}</p>
           <Button variant="ghost" size="sm" onClick={() => setDraft(null)} disabled={update.isPending} tabIndex={dirty ? 0 : -1}>
             Discard

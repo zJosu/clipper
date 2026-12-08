@@ -27,7 +27,7 @@ export function Thumbnail({ src, alt, className, imgClassName }: ThumbnailProps)
   return (
     <div className={cn("relative overflow-hidden bg-surface-2", className)}>
       {failed ? (
-        <div className="absolute inset-0 flex items-center justify-center bg-[radial-gradient(circle_at_50%_40%,var(--color-surface-2),var(--color-card))]">
+        <div className="absolute inset-0 flex items-center justify-center bg-muted">
           <Film className="size-6 text-muted-foreground/50" aria-hidden />
         </div>
       ) : (

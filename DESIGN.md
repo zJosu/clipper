@@ -36,3 +36,12 @@ segura y sobria — inspirada en el espíritu de Klap, **sin copiar** su marca, 
 ## Lo que NO se hace
 - Nada de prueba social inventada ("Trusted by…", logos de empresas, contadores de usuarios).
 - Nada de copiar el logo, colores exactos o textos de Klap.
+
+## Aplicación en Clipper
+
+- DM Sans variable (licencia OFL) se distribuye con el frontend mediante `next/font/local`. El titular usa el peso 800 y los tiempos usan cifras tabulares.
+- El titular «Long videos into shorts.» muestra el fotograma del clip vertical junto al de su proyecto de origen. La duración corresponde al vídeo original. Cada hueco usa guías de encuadre neutras mientras carece de una imagen disponible.
+- La barra admite teclado, selector de archivo y arrastre desde Finder. Al pegar varias URL en líneas separadas aparece la revisión del lote.
+- La preferencia de tema se conserva en el navegador. El fondo oscuro del editor abarca la navegación y los diálogos abiertos sobre el vídeo.
+
+[Capturas de referencia en escritorio y móvil](docs/screenshots/README.md)

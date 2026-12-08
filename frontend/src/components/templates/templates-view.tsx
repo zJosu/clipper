@@ -88,8 +88,8 @@ export function TemplatesView() {
               </Link>
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1.5 truncate text-sm font-semibold">
-                    <span className="truncate">{t.name}</span>
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                    <span className="break-words">{t.name}</span>
                     {t.is_default ? (
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
                         <Star className="size-2.5 fill-current" aria-hidden />

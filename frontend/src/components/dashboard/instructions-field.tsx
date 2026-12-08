@@ -1,21 +1,15 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
 import { useId } from "react";
 
 import { Textarea } from "@/components/ui/textarea";
 import { LIMITS } from "@/lib/api/constants";
 import { cn } from "@/lib/utils";
 
-/** Example instructions (kept in the user's language from the product spec). */
-export const INSTRUCTION_EXAMPLES: readonly string[] = [
-  "Extrae los momentos más interesantes de GTA VI",
-  "Busca únicamente noticias y novedades confirmadas",
-  "Encuentra curiosidades sobre Vice City",
-  "Selecciona escenas visualmente espectaculares",
-  "Busca fragmentos en los que se hable de físicas y realismo",
-  "Extrae las partes más polémicas",
-  "Ignora las introducciones y promociones del creador",
+const INSTRUCTION_EXAMPLES = [
+  "Find the strongest reactions",
+  "Focus on the main argument",
+  "Skip introductions and sponsor reads",
 ];
 
 export interface InstructionsFieldProps {
@@ -44,8 +38,7 @@ export function InstructionsField({ value, onChange, disabled, hideLabel, classN
       {!hideLabel ? (
         <div className="flex items-center justify-between gap-2">
           <label htmlFor={id} className="flex items-center gap-1.5 text-[13px] font-medium">
-            <Sparkles className="size-3.5 text-primary" aria-hidden />
-            Instructions for the AI
+            Instructions
             <span className="font-normal text-muted-foreground">(optional)</span>
           </label>
           <span className={cn("text-xs tabular-nums text-muted-foreground", value.length > max * 0.9 && "text-warning")}>

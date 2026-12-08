@@ -73,7 +73,7 @@ export function BatchActionBar({ selection }: { selection: ClipSelection }) {
     <div className="pointer-events-none sticky bottom-4 z-20 flex justify-center">
       <div
         className={cn(
-          "pointer-events-auto flex animate-fade-in-up flex-wrap items-center gap-1.5 rounded-xl border border-border bg-popover/95 p-1.5 pl-3 shadow-2xl shadow-black/40 backdrop-blur",
+          "pointer-events-auto flex animate-fade-in-up flex-wrap items-center gap-1.5 rounded-xl border border-border bg-popover p-1.5 pl-3",
         )}
         role="toolbar"
         aria-label="Selected clips actions"

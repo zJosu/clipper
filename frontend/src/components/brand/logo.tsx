@@ -53,12 +53,12 @@ export function LogoMark({ variant, mode = "tile", size, className, title }: Log
   );
 }
 
-/** "Clipper" wordmark set in the app font (Inter), tightened for display sizes. */
+/** "Clipper" wordmark set in the app font, tightened for display sizes. */
 export function Wordmark({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "text-[17px] leading-none font-semibold tracking-[-0.025em] whitespace-nowrap text-foreground",
+        "text-[23px] leading-none font-bold tracking-[-0.065em] whitespace-nowrap text-foreground",
         className,
       )}
     >
@@ -84,12 +84,12 @@ export function CurrentLogoMark({ size = 28, className }: { size?: number; class
   );
 }
 
-/** Mark + wordmark (sidebar, mobile header). */
-export function Logo({ className, collapsedHidden }: { className?: string; collapsedHidden?: string }) {
+/** Mark and wordmark in the main navigation. */
+export function Logo({ className }: { className?: string }) {
   return (
     <span className={cn("flex items-center gap-2.5", className)}>
       <CurrentLogoMark size={28} />
-      <Wordmark className={collapsedHidden} />
+      <Wordmark />
     </span>
   );
 }

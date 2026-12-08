@@ -213,7 +213,6 @@ export function ProcessingView({ project, job }: ProcessingViewProps) {
                   )}
                   style={{ width: `${overall * 100}%` }}
                 >
-                  {active ? <span className="shimmer absolute inset-0" aria-hidden /> : null}
                 </div>
               </div>
             </div>

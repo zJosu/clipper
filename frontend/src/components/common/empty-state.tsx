@@ -19,12 +19,12 @@ export function EmptyState({ icon: Icon, title, description, children, variant =
     <div
       className={cn(
         "flex animate-fade-in flex-col items-center justify-center px-6 py-14 text-center",
-        variant === "dashed" && "rounded-xl border border-dashed border-border bg-card/40",
+        variant === "dashed" && "rounded-2xl border border-border bg-card",
         className,
       )}
     >
       {Icon ? (
-        <div className="mb-4 flex size-11 items-center justify-center rounded-xl border border-border bg-surface-2 text-muted-foreground shadow-sm">
+        <div className="mb-4 flex size-11 items-center justify-center rounded-xl border border-border bg-surface-2 text-muted-foreground">
           <Icon className="size-5" aria-hidden />
         </div>
       ) : null}

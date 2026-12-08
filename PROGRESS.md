@@ -1,6 +1,28 @@
 # PROGRESS — Clipper (antes ClipStudio AI)
 
-Última actualización: 2026-12-08 (integración backend v2: rangos, composición, plantillas, textos de publicación)
+Última actualización del rediseño v2.1, 9 de diciembre de 2026.
+
+## Rediseño de la interfaz local
+
+- La v2 quedó cerrada en `111b54d` antes de cambiar la interfaz. El detalle de sus correcciones y pruebas figura en «Cierre de la interfaz v2 antes del rediseño».
+- El inicio muestra dos encuadres neutros hasta que existen fotogramas del usuario. A partir de entonces presenta el vídeo fuente con su duración y uno de sus clips verticales. La barra admite un enlace, varios enlaces, el selector de archivos y el arrastre desde Finder. Tras elegir la fuente aparecen los tramos, las instrucciones, los ajustes y la declaración de derechos.
+- La navegación superior enlaza Projects, Library, Queue y Templates. El estado de conexión y Settings están a la derecha y el móvil tiene un menú compacto. Las cuatro variantes del logo siguen sincronizadas con Settings.
+- La interfaz abre en claro, respeta la preferencia de tema guardada y mantiene en oscuro el editor y sus diálogos. Las pantallas usan DM Sans local con licencia OFL. El rediseño reutiliza los contratos de la API y las dependencias de la v2.
+- La revisión visual ajustó el espaciado del titular y el salto de línea de los nombres en la cola móvil. La galería muestra los dos tamaños, el inicio vacío, el procesamiento con progreso real y los resultados de películas de prueba con licencia CC BY. [Capturas](docs/screenshots/README.md)
+
+La comprobación de progreso de FFmpeg dependía de que cada reencuadre tardara más que el intervalo de actualización del codificador. En este Mac algunos terminan antes. Ahora se comprueban los cinco MP4 y su progreso final, y una entrada de dos segundos a velocidad real comprueba por separado la notificación intermedia.
+
+### Verificación del rediseño
+
+| Comprobación | Resultado |
+| --- | --- |
+| `./scripts/check.sh` | 517 pruebas unitarias del backend, 273 del frontend, Ruff, TypeScript, ESLint y compilación de producción correctos. |
+| `./scripts/check.sh --all` | 585 pruebas del backend, incluidas las de FFmpeg, Whisper y Ollama reales. Las 273 del frontend y la compilación volvieron a pasar. |
+| API en 8951 con almacenamiento nuevo | 12 de 12 escenarios. Incluyen YouTube, tramos locales y remotos, cancelación, reinicio, edición, exportación, lotes y plantillas. |
+| Chrome en 1440 × 900 y 390 × 844 | 240 de 240 comprobaciones en el recorrido completo. La compilación final pasó otras 87 al repetir la entrada, los errores, el móvil y las pantallas, y 50 en la última pasada de capturas. Cero errores inesperados de consola o red. |
+| Revisión visual | 30 capturas de 15 pantallas y estados. Se comprobaron tema, contenido local, legibilidad y desbordamiento horizontal en ambos tamaños. |
+
+Las pruebas usaron 8950/3950 para la interfaz y 8951 para la API, con compilaciones y datos aislados. El tamaño móvil se verificó en Chrome con emulación táctil. El rediseño está cerrado. Los pendientes históricos del producto se conservan más abajo.
 
 ## Estado por fases
 

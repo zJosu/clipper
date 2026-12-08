@@ -18,9 +18,9 @@ export function RecentProjects() {
   const [toDelete, setToDelete] = useState<ProjectSummary | null>(null);
 
   return (
-    <section aria-labelledby="recent-projects-title" className="space-y-4">
+    <section aria-labelledby="recent-projects-title" className="space-y-5 border-t border-border pt-7 sm:pt-8">
       <div className="flex items-center justify-between gap-4">
-        <h2 id="recent-projects-title" className="text-base font-semibold tracking-tight">
+        <h2 id="recent-projects-title" className="text-2xl font-bold tracking-[-.045em]">
           Recent projects
         </h2>
         {projects.data && projects.data.length > 0 ? (
@@ -41,10 +41,10 @@ export function RecentProjects() {
         <EmptyState
           icon={FolderOpen}
           title="No projects yet"
-          description="Your projects will show up here once you generate clips from a video."
+          description="Add your first video above to start a project."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {projects.data.map((p) => (
             <ProjectCard key={p.id} project={p} onDelete={setToDelete} className="animate-fade-in-up" />
           ))}

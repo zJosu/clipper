@@ -1,6 +1,6 @@
 "use client";
 
-import { Clapperboard, FilterX, Loader2, MessageSquareText, Scissors, Sparkles } from "lucide-react";
+import { Clapperboard, FilterX, Loader2, MessageSquareText, Scissors } from "lucide-react";
 import { toast } from "sonner";
 import { useMemo, useState } from "react";
 
@@ -117,7 +117,6 @@ export function ClipsTab({ project, onGoToSource }: { project: ProjectRead; onGo
           {publishRunning ? "Writing publish texts…" : "Publish texts for all"}
         </Button>
         <p className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-          {project.selection_mode === "signals_only" ? null : <Sparkles className="size-3 text-primary" aria-hidden />}
           {visible.length === all.length ? `${all.length} clips` : `${visible.length} of ${all.length} clips`}
         </p>
       </div>

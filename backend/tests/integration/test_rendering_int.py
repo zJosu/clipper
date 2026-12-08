@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from app.config import REPO_DIR, get_settings
-from app.core.proc import CancelToken
+from app.core.proc import CancelToken, run_ffmpeg
 from app.schemas.analysis import InterestPoint, SilenceInterval, VisualSample, VisualSignals
 from app.schemas.common import AspectRatio, ReframeMethod
 from app.schemas.editing import (
@@ -111,9 +111,21 @@ def test_render_every_method(media: dict[str, Path], tmp_path: Path, method: str
     fractions: list[float] = []
     rd.render(spec, CancelToken(), lambda f, _m: fractions.append(f))
     _check(out, 6.0)
-    assert fractions and fractions[-1] == 1.0 and any(0 < f < 1 for f in fractions)  # real -progress parsing
+    assert fractions == sorted(fractions) and fractions[-1] == 1.0
     thumb = rd.make_thumbnail(out, tmp_path / f"{method}.jpg", 1.0)
     assert thumb.stat().st_size > 1000
+
+
+def test_ffmpeg_reports_intermediate_progress() -> None:
+    # A hardware render can finish before FFmpeg's first progress interval. Pace
+    # this short input in real time so there is an intermediate report to parse.
+    fractions: list[float] = []
+    run_ffmpeg(
+        ["-re", "-f", "lavfi", "-i", "color=size=64x64:rate=25:duration=2", "-f", "null", "-"],
+        duration=2, progress=lambda value, _message: fractions.append(value),
+    )
+    assert fractions == sorted(fractions) and fractions[-1] == 1.0
+    assert any(0 < value < 1 for value in fractions)
 
 
 @pytest.mark.parametrize("encoder", ["h264_videotoolbox", "libx264"])

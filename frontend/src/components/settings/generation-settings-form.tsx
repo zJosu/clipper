@@ -153,14 +153,14 @@ export function GenerationSettingsForm({ value, onChange, disabled, compact, cla
           disabled={disabled}
         />
         <ToggleRow
-          label="AI hook text"
+          label="Automatic hook text"
           description="Adds an editable hook title at the start of each clip."
           checked={value.auto_hook}
           onCheckedChange={(v) => set("auto_hook", v)}
           disabled={disabled}
         />
         <ToggleRow
-          label="AI zooms"
+          label="Automatic zooms"
           description="Suggests punch-in zooms on emphatic moments (editable)."
           checked={value.auto_zoom}
           onCheckedChange={(v) => set("auto_zoom", v)}

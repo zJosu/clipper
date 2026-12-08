@@ -150,14 +150,14 @@ export interface ScoreColor {
 
 /**
  * Color scale for heuristic 0-100 scores (theme tokens, readable in dark and light):
- * ≥ 80 excellent (success) · ≥ 60 good (primary) · ≥ 40 fair (warning) · else low (muted).
+ * ≥ 80 excellent (violet) · ≥ 60 good (foreground) · ≥ 40 fair (warning) · else low (muted).
  */
 export function scoreColor(score: number | null | undefined): ScoreColor {
   const s = finite(score) ? score : 0;
   if (s >= 80)
-    return { tier: "excellent", label: "Excellent", text: "text-success", bg: "bg-success/12", border: "border-success/30", fill: "bg-success" };
+    return { tier: "excellent", label: "Excellent", text: "text-primary", bg: "bg-primary/12", border: "border-primary/30", fill: "bg-primary" };
   if (s >= 60)
-    return { tier: "good", label: "Good", text: "text-primary", bg: "bg-primary/12", border: "border-primary/30", fill: "bg-primary" };
+    return { tier: "good", label: "Good", text: "text-foreground", bg: "bg-secondary", border: "border-border", fill: "bg-foreground" };
   if (s >= 40)
     return { tier: "fair", label: "Fair", text: "text-warning", bg: "bg-warning/12", border: "border-warning/30", fill: "bg-warning" };
   return { tier: "low", label: "Low", text: "text-muted-foreground", bg: "bg-muted", border: "border-border", fill: "bg-muted-foreground" };

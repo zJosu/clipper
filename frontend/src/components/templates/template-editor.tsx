@@ -259,7 +259,7 @@ export function TemplateEditor({ initial }: { initial?: BrandTemplateRead }) {
             <SwitchRow label="Uppercase" checked={draft.subtitle_style.uppercase} onCheckedChange={(v) => setSub({ uppercase: v })} />
           </Card>
 
-          <Card title="Hook text" description="Title shown at the start of each clip when AI hook text is on.">
+          <Card title="Hook text" description="Title shown at the start of each clip when automatic hook text is on.">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <SelectField<OverlayPresetId>
                 label="Style preset"
@@ -435,7 +435,7 @@ export function TemplateEditor({ initial }: { initial?: BrandTemplateRead }) {
           </Card>
         </div>
 
-        <aside className="lg:sticky lg:top-6 lg:self-start">
+        <aside className="lg:sticky lg:top-[calc(var(--nav-height)+1.5rem)] lg:self-start">
           <p className="mb-2 text-xs font-medium text-muted-foreground">Preview</p>
           <TemplatePreview template={draft} assets={assetsQ.data ?? []} fonts={fonts} width={260} className="mx-auto w-fit lg:mx-0" />
           <p className="mt-2 max-w-[260px] text-[11px] leading-relaxed text-muted-foreground">

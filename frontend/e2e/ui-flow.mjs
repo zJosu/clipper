@@ -12,14 +12,15 @@
  * its own data dir; the frontend must already be running as a PRODUCTION build with NEXT_PUBLIC_API_URL pointing at
  * that port. Never use the default ports/data dir of a real installation (8000 / 3000 / <repo>/data):
  *
- *   cd frontend && NEXT_PUBLIC_API_URL=http://127.0.0.1:8700 npx next build && npx next start -p 3700
- *   ffmpeg -f lavfi -i "color=c=0xFF00FF:s=360x120,format=rgb24,drawbox=x=40:y=35:w=280:h=50:color=white:t=fill,\
+ *   cd frontend && NEXT_PUBLIC_API_URL=http://127.0.0.1:8950 npx next build && npx next start -p 3950
+ *   export CLIPPER_FFMPEG_BIN=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg
+ *   "$CLIPPER_FFMPEG_BIN" -f lavfi -i "color=c=0xFF00FF:s=360x120,format=rgb24,drawbox=x=40:y=35:w=280:h=50:color=white:t=fill,\
  *       format=rgba,pad=400:160:20:20:color=black@0" -frames:v 1 assets/clipper-watermark.png      # real alpha
- *   ffmpeg -f lavfi -i "color=c=0x0EA5E9:s=1080x1920,drawbox=x=140:y=760:w=800:h=400:color=white:t=fill" \
+ *   "$CLIPPER_FFMPEG_BIN" -f lavfi -i "color=c=0x0EA5E9:s=1080x1920,drawbox=x=140:y=760:w=800:h=400:color=white:t=fill" \
  *       -frames:v 1 assets/clipper-intro.png
- *   PLAYWRIGHT_DIR=/tmp/pw node e2e/ui-flow.mjs --frontend http://127.0.0.1:3700 --backend-port 8700 \
- *       --data-dir <repo>/data/v2-verify --out /tmp/ui-e2e --source-video tears_3min.mov --second-video bbb_1min.mov \
- *       --full-video test-media/tears_of_steel_720p.mov --assets-dir assets
+ *   PLAYWRIGHT_DIR=/tmp/pw node e2e/ui-flow.mjs --frontend http://127.0.0.1:3950 --backend-port 8950 \
+ *       --data-dir <repo>/data/redesign-ui --out /tmp/ui-e2e --source-video tears_3min.mov --second-video bbb_1min.mov \
+ *       --full-video ../test-media/tears_of_steel_720p.mov --assets-dir assets
  *
  * Re-runnable: every run creates its own projects/templates (names carry the time); `--only` reuses the ids saved in
  * <out>/state.json by earlier runs. A fresh data dir takes ~15 min (Whisper + Ollama on an M-series Mac).
@@ -41,7 +42,7 @@
  *   v1: dashboard, import, processing, cancel_retry, results, source, editor (adapted to the v2 timeline),
  *       library, queue, settings, errors, youtube, mobile (desktop 1440×900, mobile 390×844)
  *   v2: branding    no old product name in visible text nor in the built HTML/JS/CSS; logo picker (4 variants)
- *                   persists in AppSettings, swaps sidebar mark + favicon, survives reload and a fresh browser
+ *                   persists in AppSettings, swaps navigation mark + favicon, survives reload and a fresh browser
  *       ranges      range switch off by default; storyboard thumbnails; 2 ranges on a local upload; only those
  *                   parts imported (source_ranges); cards show ORIGINAL-video timestamps
  *       templates   create a brand template (watermark PNG + intro image uploaded through the UI), apply it to
@@ -52,6 +53,7 @@
  *       publish     generate (local LLM), edit + save, copy to clipboard, per-project job (keeps edited texts)
  *       storyboard  YouTube storyboard + chapters strip (or graceful state), Add range, switch off clears
  *       batch       3 URLs (2 valid YouTube + 1 unavailable) → error row, 2 projects queued, cancelled from /queue
+ *   screens: capture each route in light mode and the editor in dark mode at both widths; check themes and overflow.
  * Exit code is non-zero when any check fails or any unexpected console error / failed request was observed.
  */
 import { execFileSync, spawn } from "node:child_process";
@@ -111,6 +113,7 @@ const PHASES = [
   "errors",
   "youtube",
   "mobile",
+  "screens",
 ];
 const only = args.only ? new Set(args.only.split(",").map((s) => s.trim())) : null;
 
@@ -339,16 +342,10 @@ const phases = {};
 phases.dashboard = async () => {
   const page = await newPage();
   await goto(page, "/");
-  await page.getByRole("heading", { name: "New project" }).waitFor();
-  // Defaults come from GET /api/settings: the Advanced settings summary must reflect them.
-  const settings = await api("/api/settings");
-  const summary = page.getByRole("button", { name: /Advanced settings/ });
-  await summary.waitFor();
-  const g = settings.default_generation;
-  await waitFor(async () => (await summary.innerText()).includes(`${g.min_duration}–${g.max_duration} s`), {
-    label: "settings summary",
-  });
-  check(true, "settings defaults loaded into the new project form", (await summary.innerText()).replace(/\s+/g, " "));
+  await page.getByRole("heading", { name: /Long videos into shorts/ }).waitFor();
+  check(await page.getByRole("button", { name: /Advanced settings/ }).count() === 0, "options hidden before adding a source");
+  check(await page.getByRole("tab", { name: "Multiple URLs" }).count() === 0, "batch controls hidden before adding a source");
+  check(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme === "light"), "fresh browser starts in light mode");
   await page.getByText(/Connected/).first().waitFor({ timeout: 15_000 });
   check(true, "WebSocket connected indicator");
   const projects = await api("/api/projects?limit=8");
@@ -361,6 +358,28 @@ phases.dashboard = async () => {
   await assertNoPlaceholderText(page, "dashboard");
   await assertNoHorizontalOverflow(page, "dashboard desktop");
   await shot(page, "01-dashboard");
+  if (!projects.length) {
+    check(await page.locator(".frame-guide").count() === 2, "empty workspace uses neutral frames");
+    await shot(page, "home-empty-desktop");
+    await page.setViewportSize(MOBILE);
+    await shot(page, "home-empty-mobile");
+    await page.setViewportSize(DESKTOP);
+  }
+  if (args["second-video"]) {
+    const rect = await page.locator(".source-bar").boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    for (const type of ["dragEnter", "dragOver", "drop"]) {
+      await cdp.send("Input.dispatchDragEvent", {
+        type, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2,
+        data: {items: [], files: [path.resolve(args["second-video"])], dragOperationsMask: 1},
+      });
+    }
+    await page.getByRole("button", { name: "Remove file" }).waitFor();
+    check(await page.getByRole("button", { name: /Advanced settings/ }).isVisible(), "dropping a file reveals project options");
+    await page.getByRole("button", { name: "Remove file" }).click();
+    check(await page.getByRole("button", { name: /Advanced settings/ }).count() === 0, "removing a file returns to the single bar");
+    await cdp.detach();
+  }
   await page.context().close();
 };
 
@@ -369,8 +388,8 @@ phases.import = async () => {
   if (!video || !existsSync(video)) throw new Error("--source-video is required for the import phase");
   const page = await newPage();
   await goto(page, "/");
-  await page.getByRole("heading", { name: "New project" }).waitFor();
-  check(await generateBtn(page).isDisabled(), "Generate disabled without a source");
+  await page.getByRole("heading", { name: /Long videos into shorts/ }).waitFor();
+  check(await page.getByRole("button", { name: "Generate", exact: true }).isDisabled(), "Generate disabled without a source");
 
   // Throttle the upload so real XHR progress events are observable (the bytes still really stream to disk).
   const cdp = await page.context().newCDPSession(page);
@@ -382,7 +401,7 @@ phases.import = async () => {
     uploadThroughput: 12 * 1024 * 1024,
   });
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: /Drop a video file here or browse/ }).click();
+  await page.getByRole("button", { name: "Browse for a video file" }).click();
   await (await chooser).setFiles(video);
   const bar = page.getByRole("progressbar", { name: "Upload progress" });
   await bar.waitFor();
@@ -421,6 +440,9 @@ phases.import = async () => {
   await page.getByLabel(/^Note/).fill("Tears of Steel (CC BY 3.0) — Blender Foundation, mango.blender.org");
   await page.getByRole("textbox", { name: /Instructions/ }).fill("Encuentra los momentos más dramáticos y sorprendentes");
 
+  const defaults = (await api("/api/settings")).default_generation;
+  const settingsSummary = await page.getByRole("button", { name: /Advanced settings/ }).innerText();
+  check(settingsSummary.includes(`${defaults.min_duration}–${defaults.max_duration} s`), "revealed form reflects the generation defaults");
   // Advanced settings: change the number of clips and the subtitle style.
   await page.getByRole("button", { name: /Advanced settings/ }).click();
   await page.getByRole("radiogroup", { name: "Number of clips" }).getByRole("radio", { name: "3" }).click();
@@ -488,9 +510,9 @@ phases.processing = async () => {
 // ---------------------------------------------------------------------------------------------- shared UI helpers
 async function uploadAndConfirm(page, file, basis = /Creative Commons/, note = "Big Buck Bunny (CC BY 3.0) — Blender Foundation") {
   await goto(page, "/");
-  await page.getByRole("heading", { name: "New project" }).waitFor();
+  await page.getByRole("heading", { name: /Long videos into shorts/ }).waitFor();
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: /Drop a video file here or browse/ }).click();
+  await page.getByRole("button", { name: "Browse for a video file" }).click();
   await (await chooser).setFiles(file);
   const confirm = page.getByRole("checkbox", { name: /I own this content or have permission/ });
   await confirm.waitFor({ timeout: 120_000 });
@@ -1069,24 +1091,24 @@ phases.settings = async () => {
 phases.errors = async () => {
   const page = await newPage();
   await goto(page, "/");
-  await page.getByRole("heading", { name: "New project" }).waitFor();
+  await page.getByRole("heading", { name: /Long videos into shorts/ }).waitFor();
   // invalid URL (client-side validation)
   const urlInput = page.getByRole("textbox", { name: "Video URL" });
   await urlInput.fill("not a url");
-  await page.getByRole("button", { name: "Fetch video" }).click();
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
   await page.getByText("Enter a valid http(s) video URL.").waitFor();
   check(true, "invalid URL message");
   // well-formed URL the backend rejects (invalid_url): the probe answers 4xx here, which the browser logs
   expectedFailure = (u, status) => String(u).includes("/api/sources/probe") && (status === undefined || (status >= 400 && status < 500));
   await urlInput.fill("https://www.youtube.com/watch?v=");
-  await page.getByRole("button", { name: "Fetch video" }).click();
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
   const invalid = page.getByRole("alert").filter({ hasText: "Invalid URL" });
   await invalid.waitFor({ timeout: 60_000 });
   check(true, "backend invalid_url error shown", (await invalid.innerText()).replace(/\s+/g, " "));
   await shot(page, "28-error-invalid-url");
   // unavailable YouTube video
   await urlInput.fill("https://www.youtube.com/watch?v=aaaaaaaaaaa");
-  await page.getByRole("button", { name: "Fetch video" }).click();
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
   const alert = page.getByRole("alert").filter({ hasText: /unavailable|private|removed/i });
   await alert.waitFor({ timeout: 90_000 });
   check(true, "unavailable video message", (await alert.innerText()).replace(/\s+/g, " "));
@@ -1130,7 +1152,7 @@ phases.youtube = async () => {
   await goto(page, "/");
   const urlInput = page.getByRole("textbox", { name: "Video URL" });
   await urlInput.fill("https://www.youtube.com/watch?v=R6MlUcmOul8");
-  await page.getByRole("button", { name: "Fetch video" }).click();
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
   const remove = page.getByRole("button", { name: "Remove source" });
   await remove.waitFor({ timeout: 90_000 });
   await page.waitForTimeout(800);
@@ -1178,9 +1200,9 @@ phases.mobile = async () => {
     await assertNoHorizontalOverflow(page, `${name} mobile`);
     await shot(page, `m-${name}`);
   };
-  await visit("/", "dashboard", () => page.getByRole("heading", { name: "New project" }).waitFor());
+  await visit("/", "dashboard", () => page.getByRole("heading", { name: /Long videos into shorts/ }).waitFor());
   await page.getByRole("button", { name: "Open navigation" }).click();
-  await page.getByRole("dialog").getByRole("link", { name: /Clip library/ }).waitFor();
+  await page.getByRole("dialog").getByRole("link", { name: "Library", exact: true }).waitFor();
   await shot(page, "m-navigation");
   await page.keyboard.press("Escape");
   await visit(`/projects/${state.mainProject}`, "results", () => page.locator("article").first().waitFor());
@@ -1205,6 +1227,7 @@ phases.mobile = async () => {
   }
   if (state.editorV2Clip) await visit(`/projects/${state.rangedProject}/clips/${state.editorV2Clip}`, "editor-v2", () => page.locator("[data-segment-id]").first().waitFor());
   await visit("/", "dashboard-batch", async () => {
+    await page.getByRole("textbox", { name: "Video URL", exact: true }).fill("https://www.youtube.com/watch?v=R6MlUcmOul8");
     await page.getByRole("tab", { name: /Multiple URLs/ }).click();
     await page.getByRole("textbox", { name: /Video URLs/ }).waitFor();
   });
@@ -1289,7 +1312,7 @@ const LEGACY_KEYS = new Set(["clipstudio-theme", "clipstudio-sidebar"]);
 phases.branding = async () => {
   const page = await newPage();
   await goto(page, "/");
-  await page.getByRole("heading", { name: "New project" }).waitFor();
+  await page.getByRole("heading", { name: /Long videos into shorts/ }).waitFor();
   check(/Clipper/.test(await page.title()), "document title says Clipper", await page.title());
   const hits = [];
   for (const p of ["/", "/settings", "/templates", "/library", "/queue", "/projects"]) {
@@ -1306,10 +1329,10 @@ phases.branding = async () => {
     }
   }
   check(hits.length === 0, "no old product name in the UI or the built JS/CSS/HTML", hits.slice(0, 5).join(" | "));
-  check(await page.getByText("Clipper", { exact: true }).first().isVisible(), "sidebar wordmark reads Clipper");
-  check(await page.getByRole("link", { name: /Brand templates/ }).first().isVisible(), "Brand templates in the navigation");
+  check(await page.getByText("Clipper", { exact: true }).first().isVisible(), "navigation wordmark reads Clipper");
+  check(await page.getByRole("link", { name: "Templates", exact: true }).first().isVisible(), "Brand templates in the navigation");
 
-  // ---- logo picker: every variant persists (AppSettings.logo_variant), swaps the sidebar mark and the favicon
+  // ---- logo picker: every variant persists (AppSettings.logo_variant), swaps the navigation mark and the favicon
   await goto(page, "/settings");
   const picker = page.getByRole("radiogroup", { name: "Logo" });
   await picker.waitFor();
@@ -1317,7 +1340,7 @@ phases.branding = async () => {
   const favicon = () => page.evaluate(() => [...document.querySelectorAll('link[rel~="icon"]')].at(-1)?.getAttribute("href") ?? "");
   const shownMark = () =>
     page.evaluate(() => {
-      const el = [...document.querySelectorAll("aside .clipper-logo, header .clipper-logo")].find((e) => getComputedStyle(e).display !== "none");
+      const el = [...document.querySelectorAll("header .clipper-logo")].find((e) => getComputedStyle(e).display !== "none");
       return el?.getAttribute("data-variant") ?? null;
     });
   const favicons = new Map();
@@ -1329,7 +1352,7 @@ phases.branding = async () => {
     const fav = await favicon();
     favicons.set(v, fav);
     check(fav.startsWith("data:image/svg+xml"), `favicon swapped to variant ${v}`, fav.slice(0, 40));
-    check((await shownMark()) === v, `sidebar shows logo ${v} (${name})`, await shownMark());
+    check((await shownMark()) === v, `navigation shows logo ${v} (${name})`, await shownMark());
     await shot(page, `logo-${v}-${name.toLowerCase().replace(/\s+/g, "-")}`, { clip: { x: 0, y: 0, width: 1440, height: 640 } });
   }
   check(new Set(favicons.values()).size === 4, "the 4 favicons are distinct");
@@ -1368,9 +1391,9 @@ phases.ranges = async () => {
   if (!video || !existsSync(video)) throw new Error("--full-video is required for the ranges phase");
   const page = await newPage();
   await goto(page, "/");
-  await page.getByRole("heading", { name: "New project" }).waitFor();
+  await page.getByRole("heading", { name: /Long videos into shorts/ }).waitFor();
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: /Drop a video file here or browse/ }).click();
+  await page.getByRole("button", { name: "Browse for a video file" }).click();
   await (await chooser).setFiles(video);
   await waitFor(async () => (await page.getByRole("button", { name: "Remove file" }).count()) > 0, { label: "full upload done", timeout: 5 * 60_000 });
   const toggle = page.getByRole("switch", { name: /Process only part of the video/ });
@@ -1853,11 +1876,15 @@ phases.batch = async () => {
   const urls = ["https://www.youtube.com/watch?v=R6MlUcmOul8", "https://www.youtube.com/watch?v=aqz-KE-bpKQ", "https://www.youtube.com/watch?v=00000000000"];
   const page = await newPage();
   await goto(page, "/");
-  await page.getByRole("tab", { name: /Multiple URLs/ }).click();
-  const box = page.getByRole("textbox", { name: /Video URLs/ });
-  await box.fill(urls.join("\n"));
   expectedFailure = (u, status) => String(u).includes("/api/sources/probe") && (status === undefined || (status >= 400 && status < 500));
-  await page.getByRole("button", { name: "Add URLs" }).click();
+  const input = page.getByRole("textbox", { name: "Video URL", exact: true });
+  await input.fill("https://example.com/previous");
+  await input.press("ControlOrMeta+a");
+  await input.evaluate((input, links) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", links.join("\n"));
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, urls);
   const rows = page.locator("li").filter({ has: page.getByRole("button", { name: /^Remove / }) });
   await waitFor(async () => (await rows.count()) === 3, { label: "3 batch rows" });
   await waitFor(async () => !(await page.getByText(/Checking video…|Waiting…/).count()), { label: "batch probes", timeout: 180_000 });
@@ -1905,7 +1932,7 @@ phases.storyboard = async () => {
   const page = await newPage();
   await goto(page, "/");
   await page.getByRole("textbox", { name: "Video URL" }).fill("https://www.youtube.com/watch?v=R6MlUcmOul8");
-  await page.getByRole("button", { name: "Fetch video" }).click();
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
   await page.getByRole("button", { name: "Remove source" }).waitFor({ timeout: 90_000 });
   const toggle = page.getByRole("switch", { name: /Process only part of the video/ });
   await toggle.click();
@@ -1930,6 +1957,60 @@ phases.storyboard = async () => {
   await toggle.click();
   check((await page.getByRole("group", { name: /Video timeline/ }).count()) === 0, "turning the switch off hides the picker and clears ranges");
   await page.context().close();
+};
+
+phases.screens = async () => {
+  const routes = [
+    ["/", "home", "h1"],
+    ["/projects", "projects", "main article"],
+    [`/projects/${state.youtubeProject}`, "processing", "#progress-title"],
+    [`/projects/${state.mainProject}`, "results", "main article"],
+    [`/projects/${state.mainProject}/clips/${state.editorClip}`, "editor", "[data-live-preview]"],
+    ["/library", "library", "main article"],
+    ["/queue", "queue", '[aria-label="Filter jobs"]'],
+    ["/templates", "templates", "main h1"],
+    ["/templates/new", "new-template", "main input"],
+    [`/templates/${state.template}`, "edit-template", "main input"],
+    ["/settings", "settings", '[role="radiogroup"]'],
+  ];
+  for (const viewport of [DESKTOP, MOBILE]) {
+    const size = viewport === DESKTOP ? "desktop" : "mobile";
+    const page = await newPage(viewport, size);
+    for (const [url, name, selector] of routes) {
+      await goto(page, url);
+      await page.locator(selector).first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      if (name === "home") {
+        await waitFor(() => page.locator(".film-frame img").evaluateAll(images => images.length === 2 && images.every(img => img.naturalWidth > 0)), {label: "two real project thumbnails"});
+      }
+      if (name === "projects") {
+        await page.getByRole("combobox", { name: "Filter by status" }).click();
+        await page.getByRole("option", { name: "Ready", exact: true }).click();
+        await waitFor(() => page.locator("main article img").evaluateAll(images => images.length > 0 && images.every(img => img.naturalWidth)), { label: "ready projects with thumbnails" });
+      }
+      check(await page.evaluate(() => getComputedStyle(document.body).colorScheme) === (name === "editor" ? "dark" : "light"), `${name} uses the expected theme in ${size}`);
+      await assertNoHorizontalOverflow(page, `${name} ${size}`);
+      await shot(page, `screen-${size}-${name}`);
+      if (name === "results") {
+        await page.getByRole("tab", { name: "Source" }).click();
+        const video = page.locator("video[controls]");
+        await waitFor(async () => (await videoState(video)).ready >= 1, { label: "source metadata loaded" });
+        await video.evaluate(player => { player.currentTime = Math.min(20, player.duration / 2); });
+        await waitFor(() => video.evaluate(player => !player.seeking && player.readyState >= 2), { label: "source frame loaded" });
+        await assertNoHorizontalOverflow(page, `source ${size}`);
+        await shot(page, `screen-${size}-source`);
+        await page.getByRole("tab", { name: /Rights/ }).click();
+        await page.getByRole("button", { name: "Copy attribution" }).waitFor();
+        await assertNoHorizontalOverflow(page, `rights ${size}`);
+        await shot(page, `screen-${size}-rights`);
+      }
+    }
+    const theme = page.getByRole("radiogroup", { name: "Theme" });
+    await theme.getByRole("radio", { name: "Dark" }).click();
+    await goto(page, "/");
+    check(await page.evaluate(() => getComputedStyle(document.body).colorScheme) === "dark", "global dark preference survives navigation");
+    await page.context().close();
+  }
 };
 
 // ---------------------------------------------------------------------------------------------- main

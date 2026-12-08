@@ -12,7 +12,6 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  Sparkles,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -168,7 +167,7 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, source
             >
               <span
                 className={cn(
-                  "flex size-11 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-[opacity,transform] duration-200",
+                  "flex size-11 items-center justify-center rounded-full bg-black/55 text-white transition-[opacity,transform] duration-200",
                   playing ? "scale-90 opacity-0" : "opacity-100 group-hover/clip:scale-90 group-hover/clip:opacity-0",
                 )}
               >
@@ -200,8 +199,8 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, source
         )}
 
         {/* overlays */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-[2] flex items-start justify-between gap-2 bg-gradient-to-b from-black/50 to-transparent p-2">
-          <div className="pointer-events-auto flex items-center rounded-md bg-black/40 p-1 backdrop-blur-sm">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-[2] flex items-start justify-between gap-2 p-2">
+          <div className="pointer-events-auto flex items-center rounded-md bg-black/70 p-1">
             <Checkbox
               checked={selected}
               onCheckedChange={(c) => onSelectedChange(c === true)}
@@ -212,7 +211,7 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, source
           {/* manual cuts are not analysed, so they carry no heuristic scores */}
           {clip.origin === "manual" ? null : <ScorePopover scores={clip.scores} className="pointer-events-auto" />}
         </div>
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] flex items-end gap-1.5 bg-gradient-to-t from-black/60 to-transparent p-2 pt-6">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] flex items-end gap-1.5 p-2 pt-6">
           <span className="rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10.5px] text-white tabular-nums">
             {formatDuration(clip.duration)}
           </span>
@@ -242,12 +241,7 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, source
               {clip.origin === "manual" ? <Hand aria-hidden /> : <Waves aria-hidden />}
               {clip.origin === "manual" ? "Manual" : "Signals"}
             </Badge>
-          ) : (
-            <Badge variant="outline" className="h-5 gap-1 border-primary/25 text-[11px] font-normal text-primary">
-              <Sparkles aria-hidden />
-              AI
-            </Badge>
-          )}
+          ) : null}
           {hookCount ? (
             <Badge variant="outline" className="h-5 text-[11px] font-normal text-muted-foreground" title="Hook text overlay">
               Hook
@@ -276,7 +270,7 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, source
           ) : null}
         </div>
 
-        <h3 className="line-clamp-2 text-sm font-medium leading-snug" title={clip.title}>
+        <h3 className="break-words text-sm font-semibold leading-snug" title={clip.title}>
           {clip.title}
         </h3>
         <div className="flex items-center gap-2 text-muted-foreground">

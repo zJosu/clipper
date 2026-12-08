@@ -105,7 +105,7 @@ function EditorMessage({ children }: { children: ReactNode }) {
 
 function EditorSkeleton() {
   return (
-    <div className="flex flex-col xl:h-svh" aria-busy="true" aria-label="Loading editor">
+    <div className="flex flex-col xl:h-[calc(100svh-var(--nav-height))]" aria-busy="true" aria-label="Loading editor">
       <div className="flex h-14 items-center gap-3 border-b border-border bg-surface px-4">
         <Skeleton className="size-7 rounded-md" />
         <div className="space-y-1.5">
@@ -257,7 +257,7 @@ function EditorWorkspace({ clip, project }: { clip: ClipRead; project: ProjectRe
       <UnsavedChangesGuard store={store} />
       <ShortcutsBinding onOpenHelp={() => setShortcutsOpen(true)} />
       <FragmentDialog />
-      <div className="flex flex-col xl:h-svh xl:overflow-hidden">
+      <div className="flex flex-col xl:h-[calc(100svh-var(--nav-height))] xl:overflow-hidden">
         <EditorHeader shortcutsOpen={shortcutsOpen} onShortcutsOpenChange={setShortcutsOpen} />
         <div className="grid min-h-0 flex-1 gap-px bg-border md:grid-cols-[minmax(0,1fr)_minmax(260px,36%)] xl:grid-cols-[minmax(0,1fr)_minmax(280px,27%)_minmax(340px,380px)] xl:grid-rows-[minmax(0,1fr)_auto]">
           <div className="order-2 flex min-h-0 min-w-0 flex-col md:order-none md:col-start-1 md:row-start-1">

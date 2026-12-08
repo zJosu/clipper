@@ -3,7 +3,7 @@
  * tree (logo.tsx) or as an SVG string (favicon data URL, static icon). Every glyph is built from "fg" (solid),
  * "soft" (60 % fg) and "cut" (knocked out of an fg shape) parts so each variant has three renderings:
  *
- *   tile   violet gradient rounded square with a white glyph (default; app icon / favicon / sidebar)
+ *   tile   ink rounded square with a white glyph (default; app icon / favicon / sidebar)
  *   glyph  the glyph alone in `currentColor` (monochrome, transparent background)
  *   mono   a `currentColor` tile with the glyph knocked out (monochrome stamp)
  */
@@ -94,7 +94,7 @@ export interface SvgNode {
   children?: SvgNode[];
 }
 
-export const TILE_GRADIENT = { from: "#a78bfa", to: "#6d28d9" } as const;
+const TILE_COLOR = "#191917";
 
 function partNode(part: Part, color: string, cutColor: string): SvgNode {
   const paint = part.paint === "cut" ? cutColor : color;
@@ -119,7 +119,6 @@ function partNode(part: Part, color: string, cutColor: string): SvgNode {
 export function buildLogoTree(variant: LogoVariantId, mode: LogoMode, idPrefix: string): SvgNode {
   const parts = GLYPHS[variant];
   const maskId = `${idPrefix}-m`;
-  const gradId = `${idPrefix}-g`;
   // Glyph mask: white = glyph visible. In "mono" the mask is inverted (glyph = hole in the tile).
   const on = mode === "mono" ? "#000" : "#fff";
   const off = mode === "mono" ? "#fff" : "#000";
@@ -135,16 +134,8 @@ export function buildLogoTree(variant: LogoVariantId, mode: LogoMode, idPrefix: 
   const children: SvgNode[] = [defs];
 
   if (mode === "tile") {
-    defs.children!.push({
-      tag: "linearGradient",
-      attrs: { id: gradId, x1: 0, y1: 0, x2: 1, y2: 1 },
-      children: [
-        { tag: "stop", attrs: { offset: 0, "stop-color": TILE_GRADIENT.from } },
-        { tag: "stop", attrs: { offset: 1, "stop-color": TILE_GRADIENT.to } },
-      ],
-    });
     children.push(
-      { tag: "rect", attrs: { width: 32, height: 32, rx: 8, fill: `url(#${gradId})` } },
+      { tag: "rect", attrs: { width: 32, height: 32, rx: 8, fill: TILE_COLOR } },
       {
         tag: "rect",
         attrs: { x: 0.5, y: 0.5, width: 31, height: 31, rx: 7.5, fill: "none", stroke: "#fff", "stroke-opacity": 0.16 },

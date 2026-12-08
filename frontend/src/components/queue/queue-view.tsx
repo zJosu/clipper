@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Download, Film, ListChecks, MessageSquareText, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowUpRight, Download, Film, ListChecks, MessageSquareText, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -35,7 +35,7 @@ const STATUS_ORDER: Partial<Record<JobStatus, number>> = { running: 0, needs_att
 
 const KIND_ICONS: Record<JobKind, typeof Film> = {
   pipeline: Film,
-  reanalyze: Sparkles,
+  reanalyze: RefreshCw,
   preview: RefreshCw,
   export: Download,
   publish_texts: MessageSquareText,
@@ -183,10 +183,10 @@ export function QueueView() {
                           <Icon className="size-3.5" aria-hidden />
                         </span>
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-medium" title={job.title}>
+                          <p className="text-sm font-medium leading-snug break-words whitespace-normal" title={job.title}>
                             {job.title}
                           </p>
-                          <div className="flex items-center gap-1.5">
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <p className="text-[11px] text-muted-foreground">{JOB_KIND_LABELS[job.kind]}</p>
                             {/* phones: the status column is hidden, keep the status next to the job */}
                             <StatusBadge status={job.status} className="sm:hidden" />
@@ -198,7 +198,7 @@ export function QueueView() {
                       {job.project_id ? (
                         <Link
                           href={`/projects/${job.project_id}`}
-                          className="block truncate text-sm text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                          className="block text-sm break-words whitespace-normal text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
                         >
                           {projectTitle ?? "Open project"}
                         </Link>

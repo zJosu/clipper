@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowRight, ChevronDown, Layers, Link2, Loader2, RotateCw, Scissors, SlidersHorizontal, Wand2 } from "lucide-react";
+import { ArrowRight, ChevronDown, Loader2, RotateCw, Scissors, SlidersHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { GenerationSettingsForm } from "@/components/settings/generation-settings-form";
@@ -33,7 +33,8 @@ import { EMPTY_RIGHTS, isRightsDraftValid, RightsConfirmationForm, type RightsDr
 import { SourceCard, UploadCard } from "./source-card";
 import { describeSourceError, type FriendlyError } from "./source-errors";
 import { looksLikeUrl, normalizeSourceUrl } from "./source-url";
-import { UploadDropzone } from "./upload-dropzone";
+import { SourceBar } from "./source-bar";
+import { parseUrlList } from "./url-list";
 
 /** Inline error block with optional retry. */
 function InlineError({ error, onRetry }: { error: FriendlyError; onRetry?: () => void }) {
@@ -121,7 +122,7 @@ export function NewProjectPanel() {
     probeAbort.current = controller;
     probe.mutate(
       { url: normalized, signal: controller.signal },
-      { onSuccess: (data) => setProbed({ url: normalized, data }) },
+      { onSuccess: (data) => { if (!controller.signal.aborted) setProbed({ url: normalized, data }); } },
     );
   };
 
@@ -138,8 +139,10 @@ export function NewProjectPanel() {
 
   const onUrlChange = (value: string) => {
     setUrl(value);
+    setUploadRejected(null);
     setUrlError(null);
-    if (probe.isError) probe.reset();
+    probeAbort.current?.abort();
+    probe.reset();
     if (probed && normalizeSourceUrl(value) !== probed.url) {
       setProbed(null);
       setRights(EMPTY_RIGHTS);
@@ -150,15 +153,18 @@ export function NewProjectPanel() {
     const text = e.clipboardData.getData("text").trim();
     const input = e.currentTarget;
     const replacingAll = input.selectionStart === 0 && input.selectionEnd === input.value.length;
+    const parsed = parseUrlList(text, batch.items.map(item => item.url));
+    if ((replacingAll || !input.value.trim()) && parsed.urls.length > 1) {
+      e.preventDefault();
+      clearUrlSource();
+      setMode("batch");
+      batch.add(parsed.urls);
+      return;
+    }
     if (!text || !looksLikeUrl(text) || !(replacingAll || input.value.trim() === "")) return;
     e.preventDefault();
     setUrl(text);
     runProbe(text);
-  };
-
-  const onSubmitUrl = (e: FormEvent) => {
-    e.preventDefault();
-    runProbe(url);
   };
 
   const startUpload = (file: File) => {
@@ -231,19 +237,19 @@ export function NewProjectPanel() {
   const batchPending = batch.items.some((i) => i.status === "pending" || i.status === "probing");
   const batchRightsOk = isRightsDraftValid(rights, null);
   const canGenerateBatch =
-    batchUrls.length > 0 && batchRightsOk && settings.max_duration > settings.min_duration && !createBatch.isPending;
+    !batchPending && batchUrls.length > 0 && batchRightsOk && settings.max_duration > settings.min_duration && !createBatch.isPending;
   const batchBlocker =
     batch.items.length === 0
       ? "Paste one or more video URLs."
-      : batchUrls.length === 0
-        ? batchPending
-          ? "Checking the videos…"
-          : "None of the URLs can be imported."
-        : !rights.confirmed || !rights.basis
-          ? "Confirm your rights to these videos to continue."
-          : !batchRightsOk
-            ? "Complete the rights declaration."
-            : null;
+      : batchPending
+        ? "Checking the videos…"
+        : batchUrls.length === 0
+          ? "None of the URLs can be imported."
+          : !rights.confirmed || !rights.basis
+            ? "Confirm your rights to these videos to continue."
+            : !batchRightsOk
+              ? "Complete the rights declaration."
+              : null;
 
   const generateBatch = () => {
     if (!rights.basis || !canGenerateBatch) return;
@@ -271,37 +277,25 @@ export function NewProjectPanel() {
   const probeError =
     probe.isError && !(isApiError(probe.error) && probe.error.isCancelled) ? describeSourceError(probe.error) : null;
 
-  return (
-    <section
-      aria-labelledby="new-project-title"
-      className="relative overflow-hidden rounded-2xl border border-border bg-card shadow-[0_1px_0_0_rgb(255_255_255/0.04)_inset]"
-    >
-      <div
-        className="pointer-events-none absolute -top-32 left-1/2 h-64 w-[36rem] -translate-x-1/2 rounded-full bg-primary/10 blur-3xl"
-        aria-hidden
-      />
-      <div className="relative space-y-6 p-5 sm:p-7">
-        <div className="space-y-1">
-          <h2 id="new-project-title" className="text-lg font-semibold tracking-tight">
-            New project
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Paste a link to a video you&apos;re authorized to reuse, or import a file from your Mac.
-          </p>
-        </div>
+  const showModes = mode === "batch" || !!normalizeSourceUrl(url) || hasSourceCandidate;
+  const showOptions = mode === "batch" ? batch.items.length > 0 : !!source || uploadState.status === "uploading";
+  const changeMode = (value: string) => {
+    setRights(EMPTY_RIGHTS);
+    setMode(value === "batch" ? "batch" : "single");
+    if (value === "batch") {
+      const first = normalizeSourceUrl(url);
+      if (first && !batch.items.some(item => item.url === first)) batch.add([first]);
+    }
+  };
 
-        <Tabs value={mode} onValueChange={(v) => setMode(v === "batch" ? "batch" : "single")} className="gap-4">
-          <TabsList className="w-full sm:w-fit">
-            <TabsTrigger value="single" className="flex-1 sm:flex-none">
-              <Link2 aria-hidden />
-              Single video
-            </TabsTrigger>
-            <TabsTrigger value="batch" className="flex-1 sm:flex-none">
-              <Layers aria-hidden />
-              Multiple URLs
-            </TabsTrigger>
-          </TabsList>
-        <TabsContent value="batch" className="space-y-3">
+  return (
+    <section aria-label="New project" className="mx-auto mt-7 max-w-[660px] space-y-5">
+      <Tabs value={mode} onValueChange={changeMode} className="gap-3">
+        {showModes && <TabsList aria-label="Source mode" className="mx-auto">
+          <TabsTrigger value="single">Single video</TabsTrigger>
+          <TabsTrigger value="batch">Multiple URLs</TabsTrigger>
+        </TabsList>}
+        <TabsContent value="batch" className="space-y-3 rounded-2xl border border-border bg-card p-4">
           <BatchSources
             items={batch.items}
             onAdd={batch.add}
@@ -312,103 +306,69 @@ export function NewProjectPanel() {
           />
         </TabsContent>
         <TabsContent value="single" className="space-y-6">
-        {/* ---------------------------------------------------------------- source */}
-        <div className="space-y-3">
-          <form onSubmit={onSubmitUrl} className="flex flex-col gap-2 sm:flex-row" noValidate>
-            <div className="relative flex-1">
-              <Link2
-                className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden
-              />
-              <input
-                ref={urlRef}
-                type="url"
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                value={url}
-                onChange={(e) => onUrlChange(e.target.value)}
-                onPaste={onPaste}
-                placeholder="https://www.youtube.com/watch?v=…"
-                aria-label="Video URL"
-                aria-invalid={urlError || probeError ? true : undefined}
-                className={cn(
-                  "h-11 w-full rounded-xl border border-input bg-background/60 pr-3 pl-10 text-[15px] transition-[border-color,box-shadow] duration-150 outline-none placeholder:text-muted-foreground/70",
-                  "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/40",
-                  "aria-invalid:border-destructive/60 aria-invalid:ring-destructive/20",
-                )}
-              />
-            </div>
-            <Button type="submit" size="lg" variant="secondary" className="h-11 rounded-xl px-4" disabled={probe.isPending}>
-              {probe.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />}
-              {probe.isPending ? "Fetching…" : "Fetch video"}
-            </Button>
-          </form>
-          {urlError ? <p className="animate-fade-in text-xs text-destructive">{urlError}</p> : null}
-          {probeError ? <InlineError error={probeError} onRetry={() => runProbe(url)} /> : null}
+          <div className="space-y-3">
+            {!probed && uploadState.status === "idle" && (
+              <SourceBar inputRef={urlRef} url={url} busy={probe.isPending} invalid={!!urlError || !!probeError}
+                onChange={onUrlChange} onPaste={onPaste} onSubmit={() => runProbe(url)}
+                onFile={startUpload} onReject={setUploadRejected} />
+            )}
+            {uploadRejected && <p role="alert" className="text-sm text-destructive">{uploadRejected}</p>}
+            {urlError ? <p className="animate-fade-in text-xs text-destructive">{urlError}</p> : null}
+            {probeError ? <InlineError error={probeError} onRetry={() => runProbe(url)} /> : null}
 
-          {probe.isPending ? (
-            <div className="flex gap-3.5 rounded-xl border border-border bg-surface-2/30 p-3" role="status" aria-label="Fetching video details">
-              <Skeleton className="aspect-video w-36 shrink-0 rounded-lg sm:w-48" />
-              <div className="flex-1 space-y-2 py-1">
-                <Skeleton className="h-4 w-4/5" />
-                <Skeleton className="h-3 w-1/3" />
-                <Skeleton className="h-3 w-1/2" />
-                <p className="pt-1 text-xs text-muted-foreground">Fetching metadata and license…</p>
+            {probe.isPending ? (
+              <div className="flex gap-3.5 rounded-xl border border-border bg-surface-2/30 p-3" role="status" aria-label="Fetching video details">
+                <Skeleton className="aspect-video w-36 shrink-0 rounded-lg sm:w-48" />
+                <div className="flex-1 space-y-2 py-1">
+                  <Skeleton className="h-4 w-4/5" />
+                  <Skeleton className="h-3 w-1/3" />
+                  <Skeleton className="h-3 w-1/2" />
+                  <p className="pt-1 text-xs text-muted-foreground">Fetching metadata and license…</p>
+                </div>
               </div>
-            </div>
-          ) : probed ? (
-            <SourceCard probe={probed.data} onClear={clearUrlSource} />
-          ) : null}
+            ) : probed ? (
+              <SourceCard probe={probed.data} onClear={clearUrlSource} />
+            ) : null}
 
-          {uploadState.status !== "idle" ? (
-            <UploadCard
-              state={uploadState}
-              onCancel={upload.cancel}
-              onRetry={() => void upload.start(uploadState.file)}
-              onClear={() => {
-                upload.reset();
-                setRights(EMPTY_RIGHTS);
-                resetRanges();
+            {uploadState.status !== "idle" ? (
+              <UploadCard
+                state={uploadState}
+                onCancel={upload.cancel}
+                onRetry={() => void upload.start(uploadState.file)}
+                onClear={() => {
+                  upload.reset();
+                  setRights(EMPTY_RIGHTS);
+                  resetRanges();
+                }}
+              />
+            ) : null}
+          </div>
+
+          {source && rangeDuration ? (
+            <RangeSection
+              on={rangesOn}
+              onToggle={(v) => {
+                setRangesOn(v);
+                if (!v) setRanges([]);
               }}
-            />
-          ) : !probed && !probe.isPending ? (
-            <>
-              <div className="flex items-center gap-3 text-xs text-muted-foreground" aria-hidden>
-                <span className="h-px flex-1 bg-border" />
-                or import a local file
-                <span className="h-px flex-1 bg-border" />
-              </div>
-              <UploadDropzone onFile={startUpload} onReject={setUploadRejected} />
-              {uploadRejected ? <p className="animate-fade-in text-xs text-destructive">{uploadRejected}</p> : null}
-            </>
+            >
+              <RangePicker
+                duration={rangeDuration}
+                value={ranges}
+                onChange={setRanges}
+                storyboard={storyboard.data}
+                storyboardLoading={storyboard.isFetching}
+                storyboardError={storyboard.isError ? storyboard.error.message : null}
+                onRetryStoryboard={() => void storyboard.refetch()}
+                disabled={create.isPending}
+              />
+            </RangeSection>
           ) : null}
-        </div>
-
-        {source && rangeDuration ? (
-          <RangeSection
-            on={rangesOn}
-            onToggle={(v) => {
-              setRangesOn(v);
-              if (!v) setRanges([]);
-            }}
-          >
-            <RangePicker
-              duration={rangeDuration}
-              value={ranges}
-              onChange={setRanges}
-              storyboard={storyboard.data}
-              storyboardLoading={storyboard.isFetching}
-              storyboardError={storyboard.isError ? storyboard.error.message : null}
-              onRetryStoryboard={() => void storyboard.refetch()}
-              disabled={create.isPending}
-            />
-          </RangeSection>
-        ) : null}
         </TabsContent>
-        </Tabs>
+      </Tabs>
 
-        {/* ---------------------------------------------------------------- options */}
+      {!showModes && <p className="text-center text-xs tracking-wide text-muted-foreground">Runs on your Mac · free · no uploads</p>}
+      {showOptions && <div className="space-y-5 rounded-2xl border border-border bg-card p-4 sm:p-6">
         <InstructionsField value={instructions} onChange={setInstructions} />
 
         <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="rounded-xl border border-border">
@@ -420,7 +380,7 @@ export function NewProjectPanel() {
               <SlidersHorizontal className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-medium">Advanced settings</span>
-                <span className="block truncate text-xs text-muted-foreground">
+                <span className="mt-0.5 block text-xs text-muted-foreground">
                   {summarizeSettings(settings).join(" · ")}
                 </span>
               </span>
@@ -472,9 +432,9 @@ export function NewProjectPanel() {
               size="lg"
               onClick={generate}
               disabled={!canGenerate}
-              className={cn("h-10 rounded-xl px-5 text-sm", canGenerate && "glow-primary")}
+              className="h-10 rounded-xl px-5 text-sm"
             >
-              {create.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Wand2 aria-hidden />}
+              {create.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />}
               {create.isPending ? "Creating project…" : "Generate clips"}
             </Button>
           ) : (
@@ -482,9 +442,9 @@ export function NewProjectPanel() {
               size="lg"
               onClick={generateBatch}
               disabled={!canGenerateBatch}
-              className={cn("h-10 rounded-xl px-5 text-sm", canGenerateBatch && "glow-primary")}
+              className="h-10 rounded-xl px-5 text-sm"
             >
-              {createBatch.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Wand2 aria-hidden />}
+              {createBatch.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />}
               {createBatch.isPending
                 ? "Creating projects…"
                 : batchUrls.length
@@ -493,7 +453,7 @@ export function NewProjectPanel() {
             </Button>
           )}
         </div>
-      </div>
+      </div>}
     </section>
   );
 }
