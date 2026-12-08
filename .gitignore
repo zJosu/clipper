@@ -1,0 +1,15 @@
+data/
+backend/.venv/
+backend/assets/models/
+backend/assets/fonts/*.ttf
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+.env
+.DS_Store
+test-media/

@@ -1,0 +1,62 @@
+"""Per-project generation settings and app-wide defaults."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field, model_validator
+
+from app.schemas.common import AspectRatio, Model, ReframeMethod, Resolution
+from app.schemas.editing import SubtitleStyle
+
+
+class GenerationSettings(Model):
+    clip_count: Literal["auto"] | int = "auto"  # "auto" or 1..30
+    min_duration: float = Field(default=20.0, ge=5, le=180)
+    max_duration: float = Field(default=60.0, ge=8, le=300)
+    aspect_ratio: AspectRatio = AspectRatio.VERTICAL
+    resolution: Resolution = Resolution.P1080
+    source_language: str | None = None  # None → auto-detect
+    subtitle_language: str | None = None  # None → same as source
+    subtitles_enabled: bool = True
+    remove_silences: bool = False
+    reframe_method: ReframeMethod = ReframeMethod.SMART
+    content_types: list[str] = Field(default_factory=list)  # e.g. ["news", "curiosities"]
+    min_score: float = Field(default=40.0, ge=0, le=100)
+    subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
+
+    @model_validator(mode="after")
+    def _check(self) -> GenerationSettings:
+        if self.max_duration <= self.min_duration:
+            raise ValueError("max_duration must be greater than min_duration")
+        if isinstance(self.clip_count, int) and not 1 <= self.clip_count <= 30:
+            raise ValueError("clip_count must be 'auto' or between 1 and 30")
+        return self
+
+
+CONTENT_TYPES: list[tuple[str, str]] = [
+    ("news", "News & announcements"),
+    ("reveals", "Reveals & discoveries"),
+    ("curiosities", "Curiosities & easter eggs"),
+    ("surprising", "Surprising moments"),
+    ("explanations", "Explanations & analysis"),
+    ("controversial", "Controversial takes"),
+    ("qa", "Questions & answers"),
+    ("comparisons", "Comparisons"),
+    ("theories", "Theories & speculation"),
+    ("emotional", "High emotion"),
+    ("visual", "Visually spectacular"),
+    ("gameplay", "Gameplay highlights"),
+]
+
+
+class AppSettings(Model):
+    """Persisted user defaults (editable from the Settings screen)."""
+
+    default_generation: GenerationSettings = Field(default_factory=GenerationSettings)
+    llm_model: str | None = None  # overrides env when set
+    vision_model: str | None = None
+    vision_enabled: bool = True
+    whisper_model: str | None = None
+    prefer_hw_encoder: bool = True
+    auto_resume: bool = True

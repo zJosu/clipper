@@ -1,0 +1,24 @@
+import type { Metadata } from "next";
+
+import { PageContainer } from "@/components/common";
+import { NewProjectPanel } from "@/components/dashboard/new-project-panel";
+import { RecentProjects } from "@/components/dashboard/recent-projects";
+
+export const metadata: Metadata = { title: "Dashboard" };
+
+export default function DashboardPage() {
+  return (
+    <PageContainer className="mx-auto max-w-5xl space-y-10">
+      <div className="space-y-6">
+        <header className="space-y-1.5">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Turn long videos into shorts</h1>
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            ClipStudio finds the best moments, reframes them vertically and adds animated subtitles — all on your Mac.
+          </p>
+        </header>
+        <NewProjectPanel />
+      </div>
+      <RecentProjects />
+    </PageContainer>
+  );
+}
