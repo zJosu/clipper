@@ -1,7 +1,9 @@
 "use client";
 
-import { Move } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Move, SquarePlus } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+
+import { Button } from "@/components/ui/button";
 
 import { REFRAME_METHOD_LABELS } from "@/lib/api/constants";
 import type { SplitRegion } from "@/lib/api/types";
@@ -14,9 +16,11 @@ import {
   splitLayout,
   type Rect,
 } from "@/lib/geometry";
+import { formatTimestamp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import { useDraft, useEditor } from "../editor-context";
+import { usePlayerSelector } from "../player-controller";
 import { useEditorActions } from "../use-editor-actions";
 
 function useStageRect(W: number, H: number) {
@@ -46,15 +50,17 @@ function useStageRect(W: number, H: number) {
 
 /** Left column: the original source (master player, with audio) and the framing overlay. */
 export function SourcePanel() {
-  const { controller, source, project } = useEditor();
+  const { controller, source, project, ui } = useEditor();
   const draft = useDraft();
   const [stageRef, rect] = useStageRect(source.width, source.height);
-  const attach = useCallback((el: HTMLVideoElement | null) => controller.attachMaster(el), [controller]);
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
+  // the source panel shows the source frame of the program playhead (muted follower on the source time base)
   useEffect(() => {
-    const v = controller.getMaster();
-    if (v) v.volume = clamp(draft.volume, 0, 1);
-  }, [controller, draft.volume]);
+    if (!video) return;
+    return controller.addFollower({ el: video, timebase: "source" });
+  }, [video, controller]);
+  const srcLabel = usePlayerSelector(controller, (c) => Math.floor(c.sourceTime() * 10) / 10);
 
   const method = draft.reframe.method;
   const hint =
@@ -76,15 +82,24 @@ export function SourcePanel() {
             {project.title ? ` · ${project.title}` : ""}
           </span>
         </div>
-        <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:flex">
-          <Move className="size-3" aria-hidden />
-          {hint}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="hidden items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground 2xl:flex">
+            <Move className="size-3" aria-hidden />
+            {hint}
+          </span>
+          <span className="hidden font-mono text-[10px] text-muted-foreground tabular-nums sm:inline" title="Source time of the frame shown">
+            {formatTimestamp(srcLabel, { decimals: 1 })}
+          </span>
+          <Button size="xs" variant="outline" onClick={() => ui.setFragmentOpen(true)}>
+            <SquarePlus aria-hidden /> Add fragment
+          </Button>
+        </div>
       </div>
       <div ref={stageRef} className="relative min-h-[200px] flex-1 overflow-hidden bg-black sm:min-h-[260px]">
         <video
-          ref={attach}
+          ref={setVideo}
           src={source.url}
+          muted
           playsInline
           preload="auto"
           disablePictureInPicture
@@ -133,7 +148,6 @@ function CropWindow({ rect }: { rect: Rect }) {
   const W = source.width;
   const H = source.height;
   const [aw, ah] = aspectRatio(draft.export_settings.aspect_ratio);
-  const clipStart = draft.start;
   const sx = rect.w / W;
   const sy = rect.h / H;
 
@@ -141,12 +155,12 @@ function CropWindow({ rect }: { rect: Rect }) {
     const el = boxRef.current;
     if (!el) return;
     return controller.onFrame((time) => {
-      const c = cropAt(plan, W, H, aw, ah, time - clipStart);
+      const c = cropAt(plan, W, H, aw, ah, time);
       el.style.transform = `translate3d(${c.x * sx}px, ${c.y * sy}px, 0)`;
       el.style.width = `${c.w * sx}px`;
       el.style.height = `${c.h * sy}px`;
     });
-  }, [controller, plan, W, H, aw, ah, clipStart, sx, sy]);
+  }, [controller, plan, W, H, aw, ah, sx, sy]);
 
   const drag = useRef<{ px: number; py: number; crop: Rect; release: () => void } | null>(null);
 
@@ -158,7 +172,7 @@ function CropWindow({ rect }: { rect: Rect }) {
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const p = toSource(e, e.currentTarget);
-    const crop = cropAt(plan, W, H, aw, ah, controller.time - clipStart);
+    const crop = cropAt(plan, W, H, aw, ah, controller.time);
     const inside = p.x >= crop.x && p.x <= crop.x + crop.w && p.y >= crop.y && p.y <= crop.y + crop.h;
     if (!inside && plan.method !== "manual") {
       controller.toggle();

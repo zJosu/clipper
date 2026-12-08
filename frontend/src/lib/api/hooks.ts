@@ -103,6 +103,8 @@ export function useUpdateSettings({ silent = false }: MutationOpts = {}) {
     onSuccess: (data) => {
       qc.setQueryData(queryKeys.settings(), data);
       void qc.invalidateQueries({ queryKey: queryKeys.capabilities() });
+      // the default template is mirrored in BrandTemplateRead.is_default
+      void qc.invalidateQueries({ queryKey: queryKeys.templates() });
     },
   });
 }
@@ -493,3 +495,6 @@ export function useRetryJob(opts: MutationOpts = {}) {
 export function useContinueJob(opts: MutationOpts = {}) {
   return useJobAction(api.jobs.continue, opts);
 }
+
+// =========================================================================== v2 (ARCHITECTURE §16.8)
+export * from "./hooks-v2";

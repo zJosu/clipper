@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
 import type { SplitRegion } from "@/lib/api/types";
 import {
@@ -17,12 +17,17 @@ import {
   type Rect,
 } from "@/lib/geometry";
 import { cn } from "@/lib/utils";
+import { zoomAt, zoomCssTransform } from "@/lib/zoom";
 
 import { useDraft, useEditor } from "../editor-context";
+import { usePlayerSelector } from "../player-controller";
 import { useEditorActions } from "../use-editor-actions";
+import { OverlayLayer } from "./overlay-layer";
 import { SafeZones } from "./safe-zones";
 import { SubtitleOverlay } from "./subtitle-overlay";
+import { BLUR_MAX_PX, GLITCH_SHIFT_PX, glitchJitter, punchesOf, transitionCuts, transitionFxAt } from "./transitions";
 import { VideoMirror } from "./video-mirror";
+import { WatermarkLayer } from "./watermark-layer";
 
 const FULL = (W: number, H: number): Rect => ({ x: 0, y: 0, w: W, h: H });
 
@@ -33,26 +38,40 @@ function applyVideoBox(el: HTMLVideoElement, box: Rect): void {
 }
 
 /**
- * Live vertical preview: a muted <video> on the source synced to the master player, framed with CSS transforms
- * computed by lib/geometry (the same numbers FFmpeg uses). FIT = blurred cover background + contained video;
- * SPLIT = top panel (video) + bottom panel (canvas mirror of the same video).
+ * Live vertical preview of the OUTPUT timeline. Two muted "deck" <video> elements on the source alternate at the
+ * cuts (the player pre-rolls the next segment on the hidden deck), framed with CSS transforms from lib/geometry
+ * (the same numbers FFmpeg uses); the reframed frame is then zoomed with lib/zoom (§16.3), transitions are
+ * approximated with CSS (§16.4) and subtitles + text overlays are drawn on top (never zoomed).
+ * FIT = blurred cover background + contained video; SPLIT = top panel (video) + bottom panel (canvas mirror).
  */
 export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number }) {
   const { controller, source, fonts, ui, store } = useEditor();
   const draft = useDraft();
   const actions = useEditorActions();
-  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [deck0, setDeck0] = useState<HTMLVideoElement | null>(null);
+  const [deck1, setDeck1] = useState<HTMLVideoElement | null>(null);
+  const activeIndex = usePlayerSelector(controller, (c) => c.active);
+  const video = activeIndex === 0 ? (deck0 ?? deck1) : (deck1 ?? deck0);
   const plan = draft.reframe;
   const W = source.width;
   const H = source.height;
   const [aw, ah] = aspectRatio(draft.export_settings.aspect_ratio);
   const out = outputSize(draft.export_settings.aspect_ratio, draft.export_settings.resolution);
-  const clipStart = draft.start;
+  const zoomLayer = useRef<HTMLDivElement>(null);
+  const blackRef = useRef<HTMLDivElement>(null);
+  const whiteRef = useRef<HTMLDivElement>(null);
+  const glitchId = `glitch-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const glitchR = useRef<SVGFEOffsetElement>(null);
+  const glitchB = useRef<SVGFEOffsetElement>(null);
 
   useEffect(() => {
-    if (!video) return;
-    return controller.addFollower({ el: video, offset: () => 0 });
-  }, [video, controller]);
+    controller.attachDeck(0, deck0);
+    return () => controller.attachDeck(0, null);
+  }, [deck0, controller]);
+  useEffect(() => {
+    controller.attachDeck(1, deck1);
+    return () => controller.attachDeck(1, null);
+  }, [deck1, controller]);
 
   const layout = useMemo(() => {
     if (plan.method === "split") {
@@ -71,18 +90,45 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
     return { kind: "crop" as const, viewport: { x: 0, y: 0, w: frameW, h: frameH }, crop: null, bottom: null };
   }, [plan, W, H, out.w, out.h, frameW, frameH]);
 
-  // per-frame framing for crop methods; static for fit/split
+  const cuts = useMemo(() => transitionCuts(draft.segments), [draft.segments]);
+  const punches = useMemo(() => punchesOf(cuts), [cuts]);
+  const zooms = draft.zooms;
+
+  // per frame: framing of both decks, active deck visibility, zoom window, transition effects
   useEffect(() => {
-    if (!video) return;
+    const decks = [deck0, deck1];
     const vp = layout.viewport;
-    if (layout.crop) {
-      applyVideoBox(video, cropToCss(layout.crop, W, H, vp.w, vp.h));
-      return;
-    }
+    const kOut = out.w / 1080;
     return controller.onFrame((time) => {
-      applyVideoBox(video, cropToCss(cropAt(plan, W, H, aw, ah, time - clipStart), W, H, vp.w, vp.h));
+      const box = layout.crop
+        ? cropToCss(layout.crop, W, H, vp.w, vp.h)
+        : cropToCss(cropAt(plan, W, H, aw, ah, time), W, H, vp.w, vp.h);
+      decks.forEach((d, i) => {
+        if (!d) return;
+        applyVideoBox(d, box);
+        d.style.visibility = i === controller.active || !decks[controller.active] ? "visible" : "hidden";
+      });
+      const fx = transitionFxAt(cuts, time);
+      const z = zoomAt(zooms, time, punches);
+      const layer = zoomLayer.current;
+      if (layer) {
+        layer.style.transform = zoomCssTransform(frameW, frameH, z);
+        const filters: string[] = [];
+        if (fx.blur > 0) filters.push(`blur(${(BLUR_MAX_PX * kOut * fx.blur * frameW) / out.w}px)`);
+        if (fx.glitch > 0) filters.push(`url(#${glitchId})`);
+        layer.style.filter = filters.join(" ");
+        layer.style.translate = fx.glitch > 0 ? `${glitchJitter(time) * 0.012 * frameW}px 0` : "";
+      }
+      if (fx.glitch > 0) {
+        const shift = (GLITCH_SHIFT_PX * frameW) / 1080;
+        glitchR.current?.setAttribute("dx", String(shift));
+        glitchB.current?.setAttribute("dx", String(-shift));
+      }
+      if (blackRef.current) blackRef.current.style.opacity = String(fx.black);
+      if (whiteRef.current) whiteRef.current.style.opacity = String(fx.white);
+      controller.setTransitionGain(fx.gain);
     });
-  }, [video, layout, controller, plan, W, H, aw, ah, clipStart]);
+  }, [deck0, deck1, layout, controller, plan, W, H, aw, ah, cuts, punches, zooms, frameW, frameH, out.w, glitchId]);
 
   // ---------------------------------------------------------------- drag to reframe (manual / split regions)
   const drag = useRef<{
@@ -99,6 +145,7 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
     const rect = e.currentTarget.getBoundingClientRect();
     const py = e.clientY - rect.top;
     controller.pause();
+    ui.setSelection(null);
     let kind: "crop" | "top" | "bottom" = "crop";
     let crop: Rect;
     let region: SplitRegion | null = null;
@@ -108,7 +155,7 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
       region = (kind === "top" ? plan.split_top : plan.split_bottom) ?? null;
       if (!region) return;
     } else {
-      crop = cropAt(plan, W, H, aw, ah, controller.time - clipStart);
+      crop = cropAt(plan, W, H, aw, ah, controller.time);
     }
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { kind, x: e.clientX, y: e.clientY, crop, region, release: store.suspend() };
@@ -140,6 +187,7 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
   const fitEqId = `fit-eq-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const cover = coverRect(W, H, frameW, frameH);
   const canDrag = layout.kind !== "fit";
+  const deckClass = "absolute top-0 left-0 max-w-none origin-top-left object-fill";
 
   return (
     <div
@@ -153,65 +201,79 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       title={canDrag ? (layout.kind === "split" ? "Drag a panel to reposition its region" : "Drag to reframe (switches to Manual)") : undefined}
+      data-live-preview=""
     >
-      {layout.kind === "fit" ? (
-        <FitEqFilter id={fitEqId} />
-      ) : null}
-      {layout.kind === "fit" ? (
-        <VideoMirror
-          video={video}
-          crop={FULL(W, H)}
-          width={cover.w}
-          height={cover.h}
-          resolution={0.25}
-          className="absolute"
-          style={{
-            left: cover.x,
-            top: cover.y,
-            filter: `${sigma > 0 ? `blur(${sigma}px) ` : ""}url(#${fitEqId})`,
-            transform: sigma > 0 ? `scale(${1 + (4 * sigma) / Math.min(cover.w, cover.h)})` : undefined,
-          }}
-        />
-      ) : null}
-      <div
-        className="absolute overflow-hidden"
-        style={{
-          left: layout.viewport.x,
-          top: layout.viewport.y,
-          width: layout.viewport.w,
-          height: layout.viewport.h,
-        }}
-      >
-        <video
-          ref={setVideo}
-          src={source.url}
-          muted
-          playsInline
-          preload="auto"
-          disablePictureInPicture
-          className="absolute top-0 left-0 max-w-none origin-top-left object-fill"
-          aria-label="Live vertical preview"
-        />
+      <GlitchFilter id={glitchId} rRef={glitchR} bRef={glitchB} />
+      {layout.kind === "fit" ? <FitEqFilter id={fitEqId} /> : null}
+      {/* reframed frame, zoomed as a whole (§16.3) */}
+      <div ref={zoomLayer} className="absolute inset-0 origin-top-left" data-zoom-layer="">
+        {layout.kind === "fit" ? (
+          <VideoMirror
+            video={video}
+            crop={FULL(W, H)}
+            width={cover.w}
+            height={cover.h}
+            resolution={0.25}
+            className="absolute"
+            style={{
+              left: cover.x,
+              top: cover.y,
+              filter: `${sigma > 0 ? `blur(${sigma}px) ` : ""}url(#${fitEqId})`,
+              transform: sigma > 0 ? `scale(${1 + (4 * sigma) / Math.min(cover.w, cover.h)})` : undefined,
+            }}
+          />
+        ) : null}
+        <div
+          className="absolute overflow-hidden"
+          style={{ left: layout.viewport.x, top: layout.viewport.y, width: layout.viewport.w, height: layout.viewport.h }}
+        >
+          <video
+            ref={setDeck0}
+            src={source.url}
+            muted
+            playsInline
+            preload="auto"
+            disablePictureInPicture
+            className={deckClass}
+            aria-label="Live vertical preview"
+            data-deck="0"
+          />
+          <video
+            ref={setDeck1}
+            src={source.url}
+            muted
+            playsInline
+            preload="auto"
+            disablePictureInPicture
+            className={deckClass}
+            aria-hidden
+            data-deck="1"
+            style={{ visibility: "hidden" }}
+          />
+        </div>
+        {layout.kind === "split" && layout.bottom ? (
+          <VideoMirror
+            video={video}
+            crop={layout.bottom.crop}
+            width={layout.bottom.box.w}
+            height={layout.bottom.box.h}
+            className="absolute left-0"
+            style={{ top: layout.bottom.box.y }}
+          />
+        ) : null}
+        {layout.kind === "split" ? (
+          <div className="pointer-events-none absolute inset-x-0 h-px bg-white/25" style={{ top: layout.viewport.h }} />
+        ) : null}
       </div>
-      {layout.kind === "split" && layout.bottom ? (
-        <VideoMirror
-          video={video}
-          crop={layout.bottom.crop}
-          width={layout.bottom.box.w}
-          height={layout.bottom.box.h}
-          className="absolute left-0"
-          style={{ top: layout.bottom.box.y }}
-        />
-      ) : null}
-      {layout.kind === "split" ? (
-        <div className="pointer-events-none absolute inset-x-0 h-px bg-white/25" style={{ top: layout.viewport.h }} />
-      ) : null}
+      {/* transitions */}
+      <div ref={blackRef} className="pointer-events-none absolute inset-0 bg-black opacity-0" aria-hidden />
+      <div ref={whiteRef} className="pointer-events-none absolute inset-0 bg-white opacity-0" aria-hidden />
       {draft.subtitles_enabled ? (
         <SubtitleOverlay
           controller={controller}
           style={draft.subtitle_style}
           track={draft.subtitle_track}
-          clipStart={clipStart}
+          clipStart={0}
           outW={out.w}
           outH={out.h}
           frameW={frameW}
@@ -219,11 +281,37 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
           fonts={fonts}
         />
       ) : null}
+      <OverlayLayer frameW={frameW} frameH={frameH} outW={out.w} outH={out.h} />
+      <WatermarkLayer frameW={frameW} frameH={frameH} />
       {ui.showSafeZones ? <SafeZones /> : null}
     </div>
   );
 }
 
+/** RGB split for the glitch transition: red shifted right, blue left, green kept. */
+function GlitchFilter({
+  id,
+  rRef,
+  bRef,
+}: {
+  id: string;
+  rRef: RefObject<SVGFEOffsetElement | null>;
+  bRef: RefObject<SVGFEOffsetElement | null>;
+}) {
+  return (
+    <svg width="0" height="0" className="absolute" aria-hidden focusable="false">
+      <filter id={id} colorInterpolationFilters="sRGB" x="-5%" y="0" width="110%" height="100%">
+        <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r" />
+        <feOffset ref={rRef} in="r" dx="8" dy="0" result="r2" />
+        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g" />
+        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b" />
+        <feOffset ref={bRef} in="b" dx="-8" dy="0" result="b2" />
+        <feBlend in="r2" in2="g" mode="screen" result="rg" />
+        <feBlend in="rg" in2="b2" mode="screen" />
+      </filter>
+    </svg>
+  );
+}
 
 /**
  * FFmpeg's FIT background uses `eq=brightness=-0.08:saturation=1.1` after the blur: an *additive* offset

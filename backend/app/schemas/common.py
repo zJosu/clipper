@@ -80,6 +80,7 @@ class JobKind(StrEnum):
     REANALYZE = "reanalyze"
     PREVIEW = "preview"
     EXPORT = "export"
+    PUBLISH_TEXTS = "publish_texts"  # v2: LLM publish texts for the clips of a project
 
 
 class JobStatus(StrEnum):

@@ -5,6 +5,7 @@ Run from ``backend/``::
     uv run python scripts/e2e_api.py                 # all scenarios, fresh isolated data dir
     uv run python scripts/e2e_api.py local edit      # only some scenarios (cached artifacts are reused)
     uv run python scripts/e2e_api.py --fresh local   # wipe the e2e data dir first (cold timings)
+    uv run python scripts/e2e_api.py --port 8531 --data-dir ../data/e2e-x   # never the app's own port/data
 
 Scenarios (ARCHITECTURE §5/§10, Appendix B):
 
@@ -15,6 +16,19 @@ Scenarios (ARCHITECTURE §5/§10, Appendix B):
                ffprobe + burned-subtitle check + sidecars; batch export of 2 clips
 * ``restart``  kill -9 the server during transcription, restart → interrupted → resumed, audio not re-extracted
 * ``llm``      server started with a non-installed LLM model → needs_attention → continue → signals_only
+
+v2 (ARCHITECTURE §16), also in the default run:
+
+* ``v2_youtube_ranges``  CC YouTube video with 2 ranges → only those parts imported (duration/bytes), clips inside
+                         a part, frames of the working media = frames of the original stream at the mapped time,
+                         export JSON / attribution with original times
+* ``v2_local_range``     whole Tears of Steel uploaded with 1 range → frame-exact map, clips inside the part
+* ``v2_compose``         split + delete middle + reorder + transition (segments-only PATCH remaps the tracks),
+                         text overlay + zoom + template (watermark + intro) → preview and 1080x1920 export:
+                         durations, intro, watermark, overlay, subtitles and zoom checked on decoded frames
+* ``v2_batch``           3 URLs (2 valid CC videos + 1 unavailable) → 2 projects + 1 error, shared batch id
+* ``v2_publish``         publish texts for one clip + project job (real LLM)
+* ``v2_templates``       templates CRUD, default, apply, delete (references cleared), asset in use → 409
 
 Opt-in (long-running, not part of the default run):
 
@@ -299,7 +313,7 @@ class State:
     api: Api
     server: Server
     media: Path
-    results: dict[str, Any] = field(default_factory=dict)
+    results: dict[str, Any] = field(default_factory=lambda: {"timings": {}})
 
 
 def verify_project_clips(st: State, project_id: str, *, min_clips: int, speech: bool) -> list[dict[str, Any]]:
@@ -543,9 +557,17 @@ def check_burned_subtitles(st: State, mp4: Path, clip: dict[str, Any], clip_star
         a, b = crop_at(plan, src_w, src_h, 9, 16, t - 0.3), crop_at(plan, src_w, src_h, 9, 16, t + 0.3)
         return abs(a.x - b.x) + abs(a.y - b.y)
 
+    # v2: hooks / texts and zooms change the picture: sample only moments outside them (and away from cuts)
+    busy = [(o["start"] - 0.3, o["end"] + 0.3) for o in [*clip.get("overlays", []), *clip.get("zooms", [])]]
+    busy += [(c - 0.6, c + 0.6) for c in _cuts(clip)]
+
+    def free(t: float) -> bool:
+        return not any(a <= t <= b for a, b in busy)
+
     # a time inside a cue where the crop is static, preferring long cues (fallback: longest cue midpoint)
     samples = [(crop_motion(q["start"] + f * (q["end"] - q["start"])), -(q["end"] - q["start"]),
                 q["start"] + f * (q["end"] - q["start"])) for q in cues for f in (0.3, 0.5, 0.7)]
+    samples = [x for x in samples if free(x[2])] or samples
     t = min(samples)[2]
     box = crop_at(plan, src_w, src_h, 9, 16, t)
     w, h = 1080, 1920
@@ -556,7 +578,8 @@ def check_burned_subtitles(st: State, mp4: Path, clip: dict[str, Any], clip_star
         return np.frombuffer(raw, dtype=np.uint8).reshape(h, w).astype(np.float32)
 
     exported = grab(["-ss", f"{t:.3f}", "-i", str(mp4), "-vf", f"scale={w}:{h}"])
-    reference = grab(["-ss", f"{clip_start + t:.3f}", "-i", mi["path"], "-vf",
+    src_t = out_to_src(t, clip["segments"]) if clip.get("segments") else clip_start + t
+    reference = grab(["-ss", f"{src_t:.3f}", "-i", mi["path"], "-vf",
                       f"crop={box.w}:{box.h}:{box.x}:{box.y},scale={w}:{h}"])
     diff = np.abs(exported - reference)
     band_c = clip["subtitle_style"]["position_y"]
@@ -571,6 +594,28 @@ def check_burned_subtitles(st: State, mp4: Path, clip: dict[str, Any], clip_star
     check(rest.mean() < 12, "picture outside the band matches the manual crop")
 
 
+def _cuts(clip: dict[str, Any]) -> list[float]:
+    """Output times of the cuts of a v2 clip."""
+    out, acc = [], 0.0
+    for seg in clip.get("segments") or []:
+        if acc > 0:
+            out.append(acc)
+        acc += seg["end"] - seg["start"]
+    return out
+
+
+def out_to_src(t: float, segments: list[dict[str, Any]]) -> float:
+    """Output time → work time (ARCHITECTURE §16.2)."""
+    acc, idx = 0.0, 0
+    offs = []
+    for i, seg in enumerate(segments):
+        offs.append(acc)
+        if acc <= t:
+            idx = i
+        acc += seg["end"] - seg["start"]
+    return float(segments[idx]["start"] + (t - offs[idx]))
+
+
 def scenario_restart(st: State) -> None:
     api, server = st.api, st.server
     src = make_slice(TOS, st.media / "tos_330_150.mov", 330, 150)
@@ -579,17 +624,23 @@ def scenario_restart(st: State) -> None:
     project = create_upload_project(api, src, "Find the most dramatic moments")
     job_id = project["last_job"]["id"]
 
-    def transcribing(job: dict[str, Any]) -> bool:
-        tr = next((s for s in job["stages"] if s["key"] == "transcribe"), None)
-        return bool(tr and tr["status"] == "running")
+    assert server.proc is not None
+    server_pid = server.proc.pid
+    workers_before: list[int] = []
 
-    api.wait_job(job_id, on_poll=transcribing, timeout=600)
-    time.sleep(2.0)
-    p = api.req("GET", f"/api/projects/{project['id']}")
+    def has_worker(job: dict[str, Any]) -> bool:
+        if job["current_stage"] != "transcribe":
+            return False
+        # Another Clipper instance may be transcribing at the same time.
+        children = set(proc_tree(server_pid))
+        workers_before[:] = [pid for pid in pids_matching("app.services.transcription_worker") if pid in children]
+        return bool(workers_before)
+
+    api.wait_job(job_id, on_poll=has_worker, timeout=600)
+    check(bool(workers_before), "the test server started its Whisper worker")
     wav = server.data_dir / "cache" / p_media_key(server, project["id"]) / "audio_16k.wav"
     check(wav.is_file(), "audio extracted before the crash")
     wav_mtime = wav.stat().st_mtime_ns
-    workers_before = pids_matching("app.services.transcription_worker")
     print(f"    killing server (SIGKILL) during transcription; workers={workers_before}")
     server.stop(signal.SIGKILL)
     time.sleep(3.0)
@@ -611,7 +662,6 @@ def scenario_restart(st: State) -> None:
     # delete the project (and its cache) so the scenario can be re-run with a cold transcription
     api.req("DELETE", f"/api/projects/{project['id']}", expect=204)
     check(not wav.parent.exists(), "project deletion removed its unshared cache")
-    _ = p
 
 
 def p_media_key(server: Server, project_id: str) -> str:
@@ -812,6 +862,435 @@ def scenario_long(st: State) -> None:
     st.results["long"] = {"project": project["id"], "timings": stage_timings(job), "wall": wall}
 
 
+# =========================================================================== v2 scenarios (ARCHITECTURE §16)
+BBB_YT_URL = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"  # Big Buck Bunny, Blender Foundation, CC BY (verified)
+BAD_YT_URL = "https://www.youtube.com/watch?v=00000000000"
+CC_RIGHTS = {"confirmed": True, "basis": "creative_commons", "note": CC_NOTE}
+
+
+def grab_frame(src: str, t: float, w: int, h: int, *, vf: str = "", pix: str = "gray",
+               headers: dict[str, str] | None = None) -> Any:
+    """One decoded frame as a numpy array (``gray`` → (h, w), ``rgb24`` → (h, w, 3)), float32."""
+    import numpy as np
+
+    pre: list[str] = []
+    if headers:
+        pre = ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
+    chain = f"{vf}," if vf else ""
+    raw = subprocess.run([FFMPEG, "-v", "error", *pre, "-ss", f"{t:.3f}", "-i", src, "-vf",
+                          f"{chain}scale={w}:{h}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", pix, "-"],
+                         capture_output=True, check=True, timeout=180).stdout
+    shape = (h, w, 3) if pix == "rgb24" else (h, w)
+    return np.frombuffer(raw, dtype=np.uint8).reshape(shape).astype(np.float32)
+
+
+def make_png(dest: Path, w: int, h: int, color: str) -> Path:
+    if not dest.is_file():
+        run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c={color}:s={w}x{h}:d=1", "-frames:v", "1",
+             "-pix_fmt", "rgba", str(dest)])
+    return dest
+
+
+def upload_asset(api: Api, path: Path) -> dict[str, Any]:
+    with path.open("rb") as f:
+        asset: dict[str, Any] = api.req("PUT", "/api/assets", params={"filename": path.name}, content=f,
+                                        headers={"content-type": "application/octet-stream"})
+    return asset
+
+
+def wait_ok(api: Api, job_id: str, what: str, timeout: float = 3600) -> dict[str, Any]:
+    job = api.wait_job(job_id, timeout=timeout)
+    check(job["status"] == "succeeded", f"{what} ({job['status']}: {job.get('error')})")
+    return job
+
+
+def work_to_orig(t: float, maps: list[dict[str, Any]]) -> float:
+    if not maps:
+        return t
+    piece = maps[0]
+    for m in maps:
+        if m["work_start"] <= t + 1e-6:
+            piece = m
+    return float(piece["orig_start"] + (t - piece["work_start"]))
+
+
+def check_ranged_clips(clips: list[dict[str, Any]], maps: list[dict[str, Any]]) -> None:
+    joins = [m["work_start"] for m in maps[1:]]
+    for c in clips:
+        inside = [m for m in maps if m["work_start"] - 1e-3 <= c["start"] and c["end"] <= m["work_start"]
+                  + m["duration"] + 1e-3]
+        o0, o1 = work_to_orig(c["start"], maps), work_to_orig(c["end"] - 1e-3, maps)
+        check(inside and not any(c["start"] + 1e-3 < j < c["end"] - 1e-3 for j in joins),
+              f"clip #{c['rank']} {c['start']:.1f}-{c['end']:.1f} stays in one imported part "
+              f"(original {fmt_clock(o0)}–{fmt_clock(o1)})")
+
+
+def fmt_clock(t: float) -> str:
+    m, s = divmod(int(t + 0.5), 60)
+    return f"{m:02d}:{s:02d}"
+
+
+def check_frames_match_original(work: Path, original: str, maps: list[dict[str, Any]], times: list[float],
+                                headers: dict[str, str] | None = None) -> None:
+    """The frame at work time t is the frame of the ORIGINAL video at work_to_orig(t) (and not 1 s away)."""
+    import numpy as np
+
+    pre = ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())] if headers else []
+    rate = subprocess.run([FFPROBE, "-v", "error", *pre, "-select_streams", "v:0", "-show_entries",
+                           "stream=r_frame_rate", "-of", "csv=p=0", original],
+                          capture_output=True, text=True, check=True, timeout=120).stdout.strip()
+    num, _, den = rate.partition("/")
+    fps = float(num) / float(den or 1)
+    for t0 in times:
+        # A static shot cannot tell 1 s apart: move forward (same imported part) until there is motion.
+        for t in (t0, t0 + 2.0, t0 + 4.0, t0 + 6.0, t0 + 8.0):
+            # Snap onto a frame boundary (minus 1 ms): -ss rounds differently in a 1/24 time base (the .mov)
+            # than in a 1/12288 one (the imported part), so a mid-frame time can pick neighbouring frames.
+            o_raw = work_to_orig(t, maps)
+            o = round(o_raw * fps) / fps
+            t = t + (o - o_raw) - 0.001
+            o -= 0.001
+            a = grab_frame(str(work), t, 160, 90)
+            b = grab_frame(original, o, 160, 90, headers=headers)
+            c = grab_frame(original, o + 1.0, 160, 90, headers=headers)
+            same, other = float(np.abs(a - b).mean()), float(np.abs(a - c).mean())
+            if other > 3.0:
+                break
+        check(same < 2.0 and other > same + 1.0,
+              f"work {t:.2f}s = original {o:.2f}s (diff {same:.2f}; 1 s later {other:.2f})")
+
+
+def scenario_v2_youtube_ranges(st: State) -> None:
+    """(a) YouTube with 2 ranges: only those parts are downloaded; clips stay inside; original times exact."""
+    api = st.api
+    ranges = [{"start": 60, "end": 120}, {"start": 300, "end": 360}]
+    body = {"source": {"type": "url", "url": YT_URL}, "instructions": "", "settings": {"ranges": ranges},
+            "rights_confirmation": CC_RIGHTS}
+    t0 = time.monotonic()
+    project = api.req("POST", "/api/projects", json=body, expect=201)
+    job = wait_ok(api, project["last_job"]["id"], "ranged YouTube pipeline done")
+    wall = time.monotonic() - t0
+    print(f"    stage timings (2 × 60 s of a 12-min video, wall {wall:.1f} s):")
+    print_timings(job)
+    p = api.req("GET", f"/api/projects/{project['id']}")
+    maps = p["source_ranges"]
+    print(f"    source_ranges: {maps}")
+    check(len(maps) == 2, "two imported parts")
+    for m, r in zip(maps, ranges, strict=True):
+        check(r["start"] - 10 <= m["orig_start"] <= r["start"] + 1e-3
+              and m["orig_start"] + m["duration"] >= r["end"] - 0.1,
+              f"part covers {r['start']}–{r['end']} s (orig {m['orig_start']:.3f} + {m['duration']:.3f} s)")
+    media = Path(p["media_info"]["path"])
+    size_mb = media.stat().st_size / 1e6
+    total = sum(m["duration"] for m in maps)
+    print(f"    working media: {p['media_info']['duration']:.2f} s, {size_mb:.1f} MB, "
+          f"{p['media_info']['width']}x{p['media_info']['height']}")
+    check(abs(p["media_info"]["duration"] - total) < 0.3 and total < 150,
+          f"only the selected parts were imported ({total:.1f} s of {p['metadata']['duration']:.0f} s)")
+    full_mb = size_mb * p["metadata"]["duration"] / total
+    check(size_mb < 60, f"only {size_mb:.1f} MB downloaded (≈ {full_mb:.0f} MB for the whole video)")
+    clips = verify_project_clips(st, project["id"], min_clips=2, speech=True)
+    check_ranged_clips(clips, maps)
+    # original timestamps: frames of the working media = frames of the original stream at the mapped time
+    from app.services.importer import _range_inputs
+    from app.services.metadata import extract_ytdlp_info, normalize_url
+
+    info = extract_ytdlp_info(normalize_url(YT_URL), None)
+    video, _ = _range_inputs(info)
+    headers = dict(video.get("http_headers") or info.get("http_headers") or {})
+    check_frames_match_original(media, str(video["url"]), maps, [12.0, maps[1]["work_start"] + 25.0], headers)
+    st.results["yt_ranged_project"] = project["id"]
+    st.results["timings"]["v2_youtube_ranges"] = {"wall": round(wall, 1), "stages": stage_timings(job)}
+    # export: JSON / attribution carry ORIGINAL times
+    clip = clips[0]
+    api.req("PATCH", f"/api/clips/{clip['id']}", json={"reviewed": True})
+    job = wait_ok(api, api.req("POST", f"/api/clips/{clip['id']}/export", json={})["id"], "export done")
+    files = [Path(f) for f in job["result"]["files"]]
+    meta = json.loads(next(f for f in files if f.suffix == ".json").read_text())
+    seg = meta["segments"][0]
+    o0 = work_to_orig(clip["start"], maps)
+    print(f"    export segments: {meta['segments']}")
+    check(abs(seg["original"][0][0] - o0) < 0.01 and meta["source"]["ranges"] == maps,
+          f"export JSON original time {seg['original'][0]} (work {seg['start']})")
+    att = next(f for f in files if f.name.endswith(".attribution.txt")).read_text()
+    check(f"Excerpt of the original video: {fmt_clock(o0)}" in att, f"attribution cites {fmt_clock(o0)}")
+
+
+def scenario_v2_local_range(st: State) -> None:
+    """(b) Local Tears of Steel (12 min) with one range: frame-exact map, clips inside the part."""
+    api = st.api
+    up = api.upload(TOS)
+    body = {"source": {"type": "upload", "upload_id": up["id"]}, "instructions": "",
+            "settings": {"ranges": [{"start": 300, "end": 420}]},
+            "rights_confirmation": {"confirmed": True, "basis": "other", "note": CC_NOTE}}
+    t0 = time.monotonic()
+    project = api.req("POST", "/api/projects", json=body, expect=201)
+    job = wait_ok(api, project["last_job"]["id"], "ranged local pipeline done")
+    wall = time.monotonic() - t0
+    print(f"    stage timings (2 min of a 12-min file, wall {wall:.1f} s):")
+    print_timings(job)
+    p = api.req("GET", f"/api/projects/{project['id']}")
+    maps = p["source_ranges"]
+    print(f"    source_ranges: {maps}")
+    check(len(maps) == 1 and 299.0 <= maps[0]["orig_start"] <= 300.0 and maps[0]["duration"] >= 119.9,
+          "one part starting at the keyframe ≤ 300 s")
+    check(abs(p["media_info"]["duration"] - maps[0]["duration"]) < 0.3, "working media = the part")
+    clips = verify_project_clips(st, project["id"], min_clips=2, speech=True)
+    check_ranged_clips(clips, maps)
+    check_frames_match_original(Path(p["media_info"]["path"]), str(TOS), maps, [5.0, 61.3, 110.0])
+    st.results["local_range_project"] = project["id"]
+    st.results["timings"]["v2_local_range"] = {"wall": round(wall, 1), "stages": stage_timings(job)}
+
+
+def _pick_project(st: State, *keys: str) -> str:
+    for k in keys:
+        if st.results.get(k):
+            return str(st.results[k])
+    projects = [p for p in st.api.req("GET", "/api/projects") if p["status"] == "ready" and p["clip_count"] >= 2]
+    check(projects, "a processed project exists")
+    return str(projects[0]["id"])
+
+
+def scenario_v2_compose(st: State) -> None:
+    """(c) split + delete middle + reorder + transition (segments-only PATCH remaps the tracks), text overlay,
+    zoom, brand template (watermark + intro) → preview and 1080x1920 export, checked frame by frame."""
+    import numpy as np
+
+    from app.schemas.editing import ReframePlan
+    from app.services.reframing import crop_at
+
+    api = st.api
+    pid = _pick_project(st, "local_range_project", "local_project")
+    clips = api.req("GET", f"/api/projects/{pid}/clips")
+    clip = next((c for c in clips if c["duration"] >= 20 and len(c["segments"]) == 1
+                 and len((c["subtitle_track"] or {}).get("cues", [])) >= 3), None)
+    check(clip is not None, "a one-segment clip ≥ 20 s with subtitles")
+    assert clip is not None
+    s, e = clip["segments"][0]["start"], clip["segments"][0]["end"]
+    a, b = round(s + 0.3 * (e - s), 3), round(s + 0.55 * (e - s), 3)
+    print(f"    clip {s:.2f}–{e:.2f}: keep [{b}, {e}] then [{s}, {a}] (middle [{a}, {b}] deleted, reordered)")
+    before = {"overlays": clip["overlays"], "zooms": clip["zooms"], "cues": len(clip["subtitle_track"]["cues"])}
+    segs = [{"id": "c", "start": b, "end": e, "transition_in": {"type": "none", "duration": 0.3}},
+            {"id": "a", "start": s, "end": a, "transition_in": {"type": "fade_black", "duration": 0.4}}]
+    c = api.req("PATCH", f"/api/clips/{clip['id']}", json={"segments": segs})
+    total = (e - b) + (a - s)
+    check([x["id"] for x in c["segments"]] == ["c", "a"] and abs(c["duration"] - total) < 1e-3,
+          f"segments saved, output {c['duration']:.3f} s")
+    hooks = [o for o in c["overlays"] if o["kind"] == "hook"]
+    check(all(o["start"] == 0 for o in hooks) and len(hooks) == len([o for o in before["overlays"]
+                                                                      if o["kind"] == "hook"]),
+          f"hook overlay kept at 0 ({[(o['text'], o['end']) for o in hooks]})")
+    cues = c["subtitle_track"]["cues"]
+    check(cues and all(q["end"] <= total + 1e-3 for q in cues),
+          f"subtitles remapped server-side ({before['cues']} → {len(cues)} cues, all within {total:.2f} s)")
+    check(all(z["end"] <= total + 1e-3 for z in c["zooms"]),
+          f"zooms remapped ({len(before['zooms'])} → {len(c['zooms'])})")
+
+    # brand template: red watermark (top right) + blue intro image (1.5 s)
+    wm = upload_asset(api, make_png(st.media / "e2e_watermark.png", 400, 160, "red"))
+    intro = upload_asset(api, make_png(st.media / "e2e_intro.png", 1080, 1920, "blue"))
+    tpl = api.req("POST", "/api/templates", json={
+        "name": "E2E brand", "watermark": {"asset_id": wm["id"], "position": "top_right", "scale": 0.2,
+                                           "opacity": 1.0, "margin": 0.04},
+        "intro": {"asset_id": intro["id"], "duration": 1.5}}, expect=201)
+    st.results["e2e_template"], st.results["e2e_watermark"] = tpl["id"], wm["id"]
+    text = {"id": "e2e-text", "kind": "text", "text": "CLIPPER *E2E*", "start": 3.5, "end": 5.5, "y": 0.42,
+            "animation": "none"}
+    zoom = {"id": "e2e-zoom", "start": 6.5, "end": 8.5, "scale": 1.3, "x": 0.5, "y": 0.5, "ease": 0.25}
+    check(e - b >= 9.5, f"first segment long enough for the checks ({e - b:.1f} s)")
+    c = api.req("PATCH", f"/api/clips/{clip['id']}", json={
+        "template_id": tpl["id"], "overlays": [*hooks, text], "zooms": [zoom], "subtitles_enabled": True})
+    check(c["preview_stale"], "preview stale after the composition edit")
+
+    t0 = time.monotonic()
+    job = wait_ok(api, api.req("POST", f"/api/clips/{clip['id']}/preview")["id"], "preview rendered")
+    st.results["timings"]["v2_compose_preview"] = round(time.monotonic() - t0, 1)
+    c = api.req("GET", f"/api/clips/{clip['id']}")
+    check(not c["preview_stale"], "preview fresh")
+    prev = st.media / f"v2_preview_{clip['id']}.mp4"
+    prev.write_bytes(api.c.get(c["preview_url"]).content)
+    pinfo = ffprobe(prev)
+    pdur = float(pinfo["format"]["duration"])
+    pv = next(x for x in pinfo["streams"] if x["codec_type"] == "video")
+    check((pv["width"], pv["height"]) == (540, 960) and abs(pdur - total) < 0.1,
+          f"preview 540x960, {pdur:.3f} s = segments {total:.3f} s (no intro in previews)")
+
+    api.req("PATCH", f"/api/clips/{clip['id']}", json={"reviewed": True})
+    t0 = time.monotonic()
+    job = wait_ok(api, api.req("POST", f"/api/clips/{clip['id']}/export",
+                               json={"settings": {"resolution": "1080p", "burn_subtitles": True}})["id"],
+                  "export rendered")
+    st.results["timings"]["v2_compose_export"] = round(time.monotonic() - t0, 1)
+    print_timings(job)
+    files = [Path(f) for f in job["result"]["files"]]
+    mp4 = next(f for f in files if f.suffix == ".mp4")
+    info = ffprobe(mp4)
+    v = next(x for x in info["streams"] if x["codec_type"] == "video")
+    dur = float(info["format"]["duration"])
+    check((v["width"], v["height"]) == (1080, 1920), "export 1080x1920")
+    check(abs(dur - (1.5 + total)) < 0.15, f"export {dur:.3f} s = intro 1.5 + segments {total:.3f} s")
+    check(decodes_cleanly(mp4), "export decodes without errors")
+    meta = json.loads(next(f for f in files if f.suffix == ".json").read_text())
+    check(meta["output"]["intro_duration"] == 1.5 and len(meta["segments"]) == 2
+          and meta["segments"][1]["transition_in"]["type"] == "fade_black"
+          and [o["id"] for o in meta["overlays"]][-1] == "e2e-text",
+          f"export JSON: segments {[(x['start'], x['end'], x['original']) for x in meta['segments']]}, "
+          f"intro {meta['output']['intro_duration']}, {len(meta['overlays'])} overlays")
+    srt = next(f for f in files if f.suffix == ".srt").read_text()
+    first_ts = srt.split("\n")[1].split(" --> ")[0]
+    check(first_ts >= "00:00:01,500", f"SRT sidecar shifted by the intro (first cue at {first_ts})")
+
+    W, H = 1080, 1920
+    frame = grab_frame(str(mp4), 0.5, 108, 192, pix="rgb24")
+    check(frame[..., 2].mean() > 150 and frame[..., 0].mean() < 60, "intro (blue image) at the start")
+
+    p = api.req("GET", f"/api/projects/{pid}")
+    mi = p["media_info"]
+    plan = ReframePlan.model_validate(c["reframe"])
+
+    def reference(t_out: float) -> Any:
+        box = crop_at(plan, mi["width"], mi["height"], 9, 16, t_out)
+        return grab_frame(mi["path"], out_to_src(t_out, c["segments"]), W, H,
+                          vf=f"crop={box.w}:{box.h}:{box.x}:{box.y}")
+
+    t_txt = 4.5
+    exp = grab_frame(str(mp4), 1.5 + t_txt, W, H)
+    diff = np.abs(exp - reference(t_txt))
+    band = diff[int(H * 0.38):int(H * 0.46)]
+    clean = diff[int(H * 0.05):int(H * 0.33), : int(W * 0.7)]
+    print(f"    overlay check t={t_txt}: band pixels>80 {float((band > 80).mean()):.2%}, clean mean "
+          f"{clean.mean():.1f}")
+    check(float((band > 80).mean()) > 0.004 and clean.mean() < 12, "text overlay burned at y=0.42 (frame diff)")
+    rgb = grab_frame(str(mp4), 1.5 + t_txt, W, H, pix="rgb24")
+    wm_w = int(0.2 * W)
+    x0, y0 = W - int(0.04 * W) - wm_w, int(0.04 * W)
+    patch = rgb[y0 + 10:y0 + int(wm_w * 160 / 400) - 10, x0 + 10:x0 + wm_w - 10]
+    check(patch[..., 0].mean() > 200 and patch[..., 1].mean() < 50, f"watermark at the top right "
+          f"(RGB {patch[..., 0].mean():.0f},{patch[..., 1].mean():.0f},{patch[..., 2].mean():.0f})")
+    # subtitles: a moment with a cue, outside texts/zooms/cuts
+    busy = [(o["start"] - 0.3, o["end"] + 0.3) for o in [*c["overlays"], *c["zooms"]]]
+    busy += [(x - 0.6, x + 0.6) for x in _cuts(c)]
+    times = [q["start"] + f * (q["end"] - q["start"]) for q in c["subtitle_track"]["cues"] for f in (0.4, 0.6)]
+    times = [t for t in times if not any(lo <= t <= hi for lo, hi in busy)]
+    if times:
+        t_sub = times[0]
+        diff = np.abs(grab_frame(str(mp4), 1.5 + t_sub, W, H) - reference(t_sub))
+        pos = c["subtitle_style"]["position_y"]
+        band = diff[int(H * (pos - 0.07)):int(H * (pos + 0.07))]
+        check(float((band > 80).mean()) > 0.004, f"subtitles burned at t={t_sub:.2f} "
+                                                 f"({float((band > 80).mean()):.2%} pixels)")
+    # zoom: the exported frame matches the reference cropped to the zoom window (1.3×, centered)
+    t_z = 7.5
+    ref = reference(t_z)
+    zw, zh = int(W / 1.3), int(H / 1.3)
+    zx, zy = int(0.5 * W * (1 - 1 / 1.3)), int(0.5 * H * (1 - 1 / 1.3))
+    import cv2
+
+    zoomed = cv2.resize(ref[zy:zy + zh, zx:zx + zw], (W, H), interpolation=cv2.INTER_CUBIC)
+    exp = grab_frame(str(mp4), 1.5 + t_z, W, H)
+    region = (slice(int(H * 0.3), int(H * 0.55)), slice(0, int(W * 0.7)))
+    d_zoom, d_flat = float(np.abs(exp - zoomed)[region].mean()), float(np.abs(exp - ref)[region].mean())
+    check(d_zoom < 12 and d_flat > d_zoom + 3, f"zoom 1.3× applied at t={t_z} (diff {d_zoom:.1f} vs "
+                                                f"unzoomed {d_flat:.1f})")
+    st.results["compose_clip"] = clip["id"]
+
+
+def scenario_v2_batch(st: State) -> None:
+    """(d) Batch of 3 URLs (2 valid CC videos + 1 unavailable) → 2 projects + 1 error item."""
+    import sqlite3
+
+    api = st.api
+    body = {"urls": [YT_URL, BBB_YT_URL, BAD_YT_URL], "instructions": "", "settings": {},
+            "rights_confirmation": CC_RIGHTS}
+    r = api.c.post("/api/projects/batch", json={**body, "settings": {"ranges": [{"start": 0, "end": 30}]}})
+    check(r.status_code == 422, "ranges refused in a batch (422)")
+    t0 = time.monotonic()
+    res = api.req("POST", "/api/projects/batch", json=body, expect=201)
+    secs = time.monotonic() - t0
+    st.results["timings"]["v2_batch_request"] = round(secs, 1)
+    print(f"    batch request {secs:.1f} s: projects {[p['title'] for p in res['projects']]}, "
+          f"errors {[(x['url'], x['error']['code']) for x in res['errors']]}")
+    check(len(res["projects"]) == 2 and len(res["errors"]) == 1 and res["errors"][0]["url"] == BAD_YT_URL,
+          "2 projects + 1 error")
+    ids = [p["id"] for p in res["projects"]]
+    for p in res["projects"]:
+        check(p["last_job"] and p["last_job"]["kind"] == "pipeline", f"pipeline enqueued for '{p['title']}'")
+    db = sqlite3.connect(f"file:{st.server.data_dir / 'clipper.db'}?mode=ro", uri=True)
+    batch_ids = {row[0] for row in db.execute(
+        f"select batch_id from projects where id in ({','.join('?' * len(ids))})", ids)}
+    db.close()
+    check(len(batch_ids) == 1 and None not in batch_ids, f"shared batch id {batch_ids}")
+    # the two whole-video pipelines are not needed here: cancel and delete them
+    for p in res["projects"]:
+        api.req("POST", f"/api/jobs/{p['last_job']['id']}/cancel", expect=(200, 409))
+        api.wait_job(p["last_job"]["id"], timeout=120)
+        api.req("DELETE", f"/api/projects/{p['id']}", expect=204)
+    check(all(api.c.get(f"/api/projects/{i}").status_code == 404 for i in ids), "batch projects cleaned up")
+
+
+def scenario_v2_publish(st: State) -> None:
+    """(e) Publish texts: one clip (synchronous) + the whole project (job with per-clip progress)."""
+    api = st.api
+    pid = _pick_project(st, "local_range_project", "yt_ranged_project", "local_project")
+    clips = api.req("GET", f"/api/projects/{pid}/clips")
+    t0 = time.monotonic()
+    c = api.req("POST", f"/api/clips/{clips[0]['id']}/publish-texts", json={})
+    secs = time.monotonic() - t0
+    pub = c["publish"]
+    print(f"    single clip {secs:.1f} s: YT '{pub['youtube']['title']}' {pub['youtube']['hashtags']}")
+    print(f"      TikTok '{pub['tiktok']['caption']}' {pub['tiktok']['hashtags']}")
+    print(f"      Instagram {pub['instagram']['caption'][:160]!r}")
+    check(pub["generated"] and 0 < len(pub["youtube"]["title"]) <= 100, "YouTube title ≤ 100 chars")
+    check("#Shorts" in pub["youtube"]["hashtags"] and 3 <= len(pub["youtube"]["hashtags"]) <= 8,
+          "YouTube hashtags include #Shorts")
+    check(len(pub["tiktok"]["caption"]) <= 150 and 3 <= len(pub["tiktok"]["hashtags"]) <= 6, "TikTok caption")
+    check("Blender" in pub["youtube"]["caption"], "YouTube description carries the credit (rights note)")
+    t0 = time.monotonic()
+    job = wait_ok(api, api.req("POST", f"/api/projects/{pid}/publish-texts", json={})["id"],
+                  "project publish-texts job done", timeout=1800)
+    pj = time.monotonic() - t0
+    print(f"    project job {pj:.1f} s for {len(clips)} clips: {job['result']}")
+    check(job["kind"] == "publish_texts" and len(job["stages"]) == len(clips),
+          f"one stage per clip ({len(job['stages'])})")
+    after = api.req("GET", f"/api/projects/{pid}/clips")
+    check(all(x["publish"] and x["publish"]["youtube"]["title"] for x in after), "every clip has publish texts")
+    st.results["timings"]["v2_publish_single"] = round(secs, 1)
+    st.results["timings"]["v2_publish_project"] = round(pj, 1)
+
+
+def scenario_v2_templates(st: State) -> None:
+    """(f) Templates CRUD + default + apply + delete (references cleared); assets in use cannot be deleted."""
+    api = st.api
+    pid = _pick_project(st, "local_range_project", "yt_ranged_project", "local_project")
+    t = api.req("POST", "/api/templates", json={
+        "name": "E2E T1", "subtitle_style": {"preset": "clean", "uppercase": False},
+        "hook_style": {"preset": "news"}, "hook_animation": "slide_up", "hook_duration": 2.5,
+        "default_transition": {"type": "flash_white", "duration": 0.3}, "auto_zoom": True}, expect=201)
+    check(any(x["id"] == t["id"] for x in api.req("GET", "/api/templates")), "template listed")
+    t = api.req("PUT", f"/api/templates/{t['id']}", json={**{k: v for k, v in t.items() if k not in ("id",)},
+                                                          "name": "E2E T1b", "is_default": True})
+    check(t["name"] == "E2E T1b" and t["is_default"], "template updated and made default")
+    check(api.req("GET", "/api/settings")["default_template_id"] == t["id"], "app default template synced")
+    clips = api.req("GET", f"/api/projects/{pid}/clips")
+    ids = [x["id"] for x in clips[:2]]
+    t0 = time.monotonic()
+    out = api.req("POST", "/api/templates/apply", json={"template_id": t["id"], "clip_ids": ids})
+    st.results["timings"]["v2_template_apply"] = round(time.monotonic() - t0, 2)
+    for x in out:
+        hooks = [o for o in x["overlays"] if o["kind"] == "hook"]
+        check(x["template_id"] == t["id"] and x["subtitle_style"]["preset"] == "clean"
+              and hooks and hooks[0]["style"]["preset"] == "news",
+              f"applied to '{x['title'][:40]}' (hook '{hooks[0]['text'] if hooks else None}')")
+        check(all(sg["transition_in"]["type"] == "flash_white" for sg in x["segments"][1:]),
+              f"transition on its {len(x['segments']) - 1} cuts")
+    if st.results.get("e2e_watermark"):
+        r = api.c.delete(f"/api/assets/{st.results['e2e_watermark']}")
+        check(r.status_code == 409, "asset used by a template cannot be deleted (409)")
+    api.req("DELETE", f"/api/templates/{t['id']}", expect=204)
+    check(all(api.req("GET", f"/api/clips/{i}")["template_id"] is None for i in ids), "clip references cleared")
+    check(api.req("GET", "/api/settings")["default_template_id"] is None, "default cleared")
+
+
 OPT_IN = {
     "youtube_full": scenario_youtube_full,
     "long": scenario_long,
@@ -825,6 +1304,13 @@ SCENARIOS = {
     "edit": scenario_edit,
     "restart": scenario_restart,
     "llm": scenario_llm,
+    # v2 (ARCHITECTURE §16)
+    "v2_youtube_ranges": scenario_v2_youtube_ranges,
+    "v2_local_range": scenario_v2_local_range,
+    "v2_compose": scenario_v2_compose,
+    "v2_batch": scenario_v2_batch,
+    "v2_publish": scenario_v2_publish,
+    "v2_templates": scenario_v2_templates,
 }
 
 
@@ -833,7 +1319,7 @@ def main() -> int:
     ap.add_argument("scenarios", nargs="*", default=list(SCENARIOS),
                     help=f"subset of {list(SCENARIOS)} and/or opt-in {list(OPT_IN)}")
     ap.add_argument("--data-dir", type=Path, default=REPO / "data" / "e2e")
-    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--port", type=int, default=8530, help="never the app's own port (8000)")
     ap.add_argument("--media-dir", type=Path, default=None,
                     help="where sliced/concatenated test media is cached (default: <data-dir>/../e2e-media)")
     ap.add_argument("--fresh", action="store_true", help="wipe the e2e data dir (keeps sliced media)")
@@ -877,6 +1363,9 @@ def main() -> int:
         server.stop()
     print(f"\npeak RSS: server tree {server.peak_server_mb:.0f} MB, ollama {server.peak_ollama_mb:.0f} MB, "
           f"combined {server.peak_total_mb:.0f} MB")
+    if st.results.get("timings"):
+        print("v2 timings: " + json.dumps({k: v if not isinstance(v, dict) else v.get("wall")
+                                          for k, v in st.results["timings"].items()}))
     print("FAILED: " + ", ".join(failures) if failures else "ALL PASSED")
     return 1 if failures else 0
 

@@ -69,7 +69,9 @@ def test_export_clip_full(source: MediaInfo, tmp_path: Path) -> None:
     meta = json.loads(out.metadata_path.read_text())
     assert meta["clip_id"] == "abc123" and meta["scores"]["overall"] == 60
     assert meta["source"]["license"] == "CC BY 4.0"
-    assert meta["timestamps"] == {"start": 1.0, "end": 9.0, "clip_duration": 8.0}
+    assert meta["timestamps"] == {"start": 1.0, "end": 9.0, "clip_duration": 8.0, "original_start": 1.0,
+                                  "original_end": 9.0}
+    assert [(s["start"], s["end"], s["original"]) for s in meta["segments"]] == [(1.0, 9.0, [[1.0, 9.0]])]
     assert meta["subtitles"]["burned"] is True
     assert meta["output"]["video_codec"] == "h264" and meta["output"]["audio_codec"] == "aac"
     assert out.size_bytes == out.video_path.stat().st_size

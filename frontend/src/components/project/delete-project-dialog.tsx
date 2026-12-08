@@ -32,7 +32,7 @@ export function DeleteProjectDialog({ project, open, onOpenChange, onDeleted }: 
           <AlertDialogDescription>
             <span className="font-medium text-foreground">{project?.title}</span> will be removed together with its
             imported video{project && project.clip_count > 0 ? `, ${project.clip_count} clip${project.clip_count === 1 ? "" : "s"}` : ""} and
-            exports stored by ClipStudio. Any running job is cancelled. This can&apos;t be undone.
+            exports stored by Clipper. Any running job is cancelled. This can&apos;t be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

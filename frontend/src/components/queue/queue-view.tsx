@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Download, Film, ListChecks, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowUpRight, Download, Film, ListChecks, MessageSquareText, RefreshCw, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -38,6 +38,7 @@ const KIND_ICONS: Record<JobKind, typeof Film> = {
   reanalyze: Sparkles,
   preview: RefreshCw,
   export: Download,
+  publish_texts: MessageSquareText,
 };
 
 function currentStage(job: JobRead) {

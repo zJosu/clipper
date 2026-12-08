@@ -9,7 +9,7 @@ import { useEffect, type RefObject } from "react";
 
 export const NEW_PROJECT_HREF = "/#new";
 export const NEW_PROJECT_HASH = "#new";
-export const NEW_PROJECT_EVENT = "clipstudio:new-project";
+export const NEW_PROJECT_EVENT = "clipper:new-project";
 
 export function requestNewProjectFocus(): void {
   window.dispatchEvent(new Event(NEW_PROJECT_EVENT));

@@ -154,7 +154,7 @@ describe("fonts", () => {
   it("only declares static files", () => {
     const css = fontFaceCss(FONTS, (p) => `http://x${p}`);
     expect(css).not.toContain("[opsz");
-    expect(css).toContain('font-family:"ClipStudio Montserrat";src:url("http://x/api/media/fonts/Montserrat-ExtraBold.ttf") format("truetype");font-weight:800');
+    expect(css).toContain('font-family:"Clipper Montserrat";src:url("http://x/api/media/fonts/Montserrat-ExtraBold.ttf") format("truetype");font-weight:800');
     expect(subtitleFontFamilies(FONTS)).toEqual(["Anton", "Bebas Neue", "Inter", "Montserrat", "Poppins"]);
   });
 

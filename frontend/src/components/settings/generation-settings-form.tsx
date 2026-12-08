@@ -1,6 +1,7 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { Check, ExternalLink } from "lucide-react";
+import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,7 +17,7 @@ import {
   SUBTITLE_PRESET_IDS,
   SUBTITLE_PRESET_LABELS,
 } from "@/lib/api/constants";
-import { useContentTypes, useSubtitlePresets } from "@/lib/api/hooks";
+import { useContentTypes, useSubtitlePresets, useTemplates } from "@/lib/api/hooks";
 import type { AspectRatio, GenerationSettings, ReframeMethod, SubtitlePresetId } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
@@ -151,7 +152,28 @@ export function GenerationSettingsForm({ value, onChange, disabled, compact, cla
           onCheckedChange={(v) => set("remove_silences", v)}
           disabled={disabled}
         />
+        <ToggleRow
+          label="AI hook text"
+          description="Adds an editable hook title at the start of each clip."
+          checked={value.auto_hook}
+          onCheckedChange={(v) => set("auto_hook", v)}
+          disabled={disabled}
+        />
+        <ToggleRow
+          label="AI zooms"
+          description="Suggests punch-in zooms on emphatic moments (editable)."
+          checked={value.auto_zoom}
+          onCheckedChange={(v) => set("auto_zoom", v)}
+          disabled={disabled}
+        />
       </div>
+
+      <TemplateField
+        value={value.template_id}
+        onChange={(v) => set("template_id", v)}
+        disabled={disabled}
+        className={cn(!compact && "md:col-span-2")}
+      />
 
       {value.subtitles_enabled ? (
         <SubtitlePresetField
@@ -194,7 +216,7 @@ export function GenerationSettingsForm({ value, onChange, disabled, compact, cla
 }
 
 // =========================================================================== fields
-function Field({
+export function Field({
   label,
   hint,
   children,
@@ -220,7 +242,7 @@ function Field({
   );
 }
 
-function ChoiceCard({
+export function ChoiceCard({
   selected,
   onSelect,
   disabled,
@@ -273,7 +295,7 @@ export function AspectIcon({ ratio, active }: { ratio: AspectRatio; active?: boo
   );
 }
 
-function Segmented<T extends string>({
+export function Segmented<T extends string>({
   options,
   value,
   onChange,
@@ -468,7 +490,7 @@ function LanguageSelect({
   );
 }
 
-function ToggleRow({
+export function ToggleRow({
   label,
   description,
   checked,
@@ -602,6 +624,71 @@ function ContentTypesField({
           ) : null}
         </div>
       )}
+    </Field>
+  );
+}
+
+const NO_TEMPLATE = "__none__";
+
+/** Brand template applied to new clips (GET /api/templates); "None" keeps the plain settings. */
+function TemplateField({
+  value,
+  onChange,
+  disabled,
+  className,
+}: {
+  value: string | null;
+  onChange: (v: string | null) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const id = useId();
+  const { data: templates, isLoading, isError } = useTemplates();
+  const missing = !!value && !!templates && !templates.some((t) => t.id === value);
+  return (
+    <Field
+      label="Brand template"
+      htmlFor={id}
+      className={className}
+      hint={
+        <Link
+          href="/templates"
+          className="inline-flex items-center gap-1 rounded text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+        >
+          Manage templates
+          <ExternalLink className="size-3" aria-hidden />
+        </Link>
+      }
+    >
+      {isLoading ? (
+        <Skeleton className="h-9 w-full" />
+      ) : (
+        <Select
+          value={value && !missing ? value : NO_TEMPLATE}
+          onValueChange={(v) => onChange(v === NO_TEMPLATE ? null : v)}
+          disabled={disabled || isError}
+        >
+          <SelectTrigger id={id} className="w-full" aria-label="Brand template">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_TEMPLATE}>None</SelectItem>
+            {(templates ?? []).map((t) => (
+              <SelectItem key={t.id} value={t.id}>
+                {t.name}
+                {t.is_default ? " (default)" : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {isError
+          ? "Templates couldn't be loaded."
+          : missing
+            ? "The selected template no longer exists; clips use the plain settings."
+            : "Subtitle and hook style, watermark and intro/outro applied to every new clip."}
+      </p>
     </Field>
   );
 }

@@ -30,9 +30,11 @@ import {
   type InspectorTab,
   type PreviewMode,
   type ReframeMemory,
+  type Selection,
   type SourceInfo,
 } from "./editor-context";
 import { EditorHeader } from "./editor-header";
+import { FragmentDialog } from "./fragment-dialog";
 import { Inspector } from "./inspector/inspector";
 import { PlayerController } from "./player-controller";
 import { SubtitleFontFaces } from "./preview/font-faces";
@@ -170,23 +172,16 @@ function EditorWorkspace({ clip, project }: { clip: ClipRead; project: ProjectRe
     return () => controller.dispose();
   }, [controller, info.fps]);
 
-  // keep the player's loop range on the draft's in/out points; start at the clip
+  // the player plays the draft's output timeline (segments) at the clip volume
   useEffect(() => {
-    return store.subscribe(() => {
+    const sync = () => {
       const d = store.getState().draft;
-      controller.setRange(d.start, d.end);
-    });
+      controller.setSegments(d.segments);
+      controller.setVolume(d.volume);
+    };
+    sync();
+    return store.subscribe(sync);
   }, [store, controller]);
-  useEffect(() => {
-    const d = store.getState().draft;
-    controller.setRange(d.start, d.end);
-    const v = controller.getMaster();
-    if (!v) return;
-    const toStart = () => controller.seek(store.getState().draft.start);
-    if (v.readyState >= 1) toStart();
-    else v.addEventListener("loadedmetadata", toStart, { once: true });
-    return () => v.removeEventListener("loadedmetadata", toStart);
-  }, [controller, store]);
 
   // ---------------------------------------------------------------- UI state
   const [tab, setTab] = useState<InspectorTab>("clip");
@@ -196,6 +191,9 @@ function EditorWorkspace({ clip, project }: { clip: ClipRead; project: ProjectRe
   const [previewMode, setPreviewMode] = useState<PreviewMode>("live");
   const [reframeMemory, setReframeMemory] = useState<Partial<Record<ReframeMethod, ReframeMemory>>>({});
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [selection, setSelection] = useState<Selection>(null);
+  const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
+  const [fragmentOpen, setFragmentOpen] = useState(false);
   const rememberReframe = useCallback(
     (method: ReframeMethod, memory: ReframeMemory) => setReframeMemory((m) => ({ ...m, [method]: memory })),
     [],
@@ -215,8 +213,14 @@ function EditorWorkspace({ clip, project }: { clip: ClipRead; project: ProjectRe
       setPreviewMode,
       reframeMemory,
       rememberReframe,
+      selection,
+      setSelection,
+      editingOverlayId,
+      setEditingOverlayId,
+      fragmentOpen,
+      setFragmentOpen,
     }),
-    [tab, selectedCueId, selectedKeyframe, showSafeZones, previewMode, reframeMemory, rememberReframe],
+    [tab, selectedCueId, selectedKeyframe, showSafeZones, previewMode, reframeMemory, rememberReframe, selection, editingOverlayId, fragmentOpen],
   );
 
   const jobs = useClipJobs(store, clip.id, () => setPreviewMode("rendered"));
@@ -252,6 +256,7 @@ function EditorWorkspace({ clip, project }: { clip: ClipRead; project: ProjectRe
       <SubtitleFontFaces fonts={fontsQ.data ?? []} />
       <UnsavedChangesGuard store={store} />
       <ShortcutsBinding onOpenHelp={() => setShortcutsOpen(true)} />
+      <FragmentDialog />
       <div className="flex flex-col xl:h-svh xl:overflow-hidden">
         <EditorHeader shortcutsOpen={shortcutsOpen} onShortcutsOpenChange={setShortcutsOpen} />
         <div className="grid min-h-0 flex-1 gap-px bg-border md:grid-cols-[minmax(0,1fr)_minmax(260px,36%)] xl:grid-cols-[minmax(0,1fr)_minmax(280px,27%)_minmax(340px,380px)] xl:grid-rows-[minmax(0,1fr)_auto]">
@@ -282,8 +287,11 @@ function ShortcutsBinding({ onOpenHelp }: { onOpenHelp: () => void }) {
     store,
     actions,
     selectedKeyframe: ui.selectedKeyframe,
+    hasSelection: ui.selection !== null,
     toggleSafeZones: () => ui.setShowSafeZones(!ui.showSafeZones),
     openHelp: onOpenHelp,
+    openFragment: () => ui.setFragmentOpen(true),
+    clearSelection: () => ui.setSelection(null),
   });
   return null;
 }

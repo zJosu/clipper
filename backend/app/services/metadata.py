@@ -402,6 +402,11 @@ def _format_size(fmt: dict[str, Any], duration: float | None) -> int | None:
     return None
 
 
+def format_size(fmt: dict[str, Any], duration: float | None) -> int | None:
+    """Bytes of one yt-dlp format: reported size, else bitrate × duration (``None`` when unknown)."""
+    return _format_size(fmt, duration)
+
+
 def requested_formats(info: dict[str, Any]) -> list[dict[str, Any]]:
     fmts = info.get("requested_formats")
     if isinstance(fmts, list) and fmts:

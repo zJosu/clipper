@@ -1,6 +1,6 @@
 "use client";
 
-import type { AspectRatio, ClipRead } from "@/lib/api/types";
+import type { AspectRatio, ClipRead, SourceRangeMap } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
 import { ClipCard } from "./clip-card";
@@ -19,6 +19,7 @@ export function ClipGrid({
   showProject,
   aspect = "9:16",
   dimmed,
+  rangesFor,
 }: {
   clips: ClipRead[];
   selection: ClipSelection;
@@ -27,6 +28,8 @@ export function ClipGrid({
   aspect?: AspectRatio;
   /** Data is being refetched with different params. */
   dimmed?: boolean;
+  /** Work→original time map of a clip's project (timestamps shown in original time). */
+  rangesFor?: (projectId: string) => SourceRangeMap[] | undefined;
 }) {
   return (
     <div className={cn("grid gap-4 transition-opacity duration-150", GRID_BY_ASPECT[aspect], dimmed && "opacity-60")}>
@@ -37,6 +40,7 @@ export function ClipGrid({
           selected={selection.isSelected(clip.id)}
           onSelectedChange={(on) => selection.toggle(clip.id, on)}
           showProject={showProject}
+          sourceRanges={rangesFor?.(clip.project_id)}
           className="animate-fade-in-up"
         />
       ))}

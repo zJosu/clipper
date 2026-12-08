@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, CornerDownLeft, CornerDownRight, Info, X } from "lucide-react";
+import { AudioWaveform, Check, Info, Locate, SquarePlus, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
 import { useId, useState } from "react";
 
 import { ScoreBadge, ScoreMeter, StatusBadge } from "@/components/common";
@@ -11,9 +12,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ClipStatus } from "@/lib/api/types";
 import { formatTimestamp } from "@/lib/format";
+import { segmentOffsets, totalDuration, workToOriginal } from "@/lib/timeline";
+import { cn } from "@/lib/utils";
 
+import { MIN_SEGMENT_S, SILENCE_GAP_S, TRANSITION_LABELS, transcriptWords, trimSegment } from "../composition";
 import { useDraft, useDraftState, useEditor } from "../editor-context";
-import { MIN_CLIP_S } from "../editor-utils";
 import { useEditorActions } from "../use-editor-actions";
 import { FieldLabel, Section, TimeField } from "./fields";
 
@@ -38,10 +41,9 @@ const CATEGORIES = [
 const ORIGIN_LABELS = { ai: "AI selection", signals: "Audio/visual signals", manual: "Manual clip" } as const;
 
 export function ClipTab() {
-  const { store, controller, source } = useEditor();
+  const { store } = useEditor();
   const { base } = useDraftState();
   const draft = useDraft();
-  const actions = useEditorActions();
   const titleId = useId();
   const descId = useId();
   const catId = useId();
@@ -64,14 +66,6 @@ export function ClipTab() {
     setTagsText(null);
   };
 
-  const validateStart = (t: number) =>
-    t < 0 ? "Must be ≥ 0:00" : draft.end - t < MIN_CLIP_S ? `At least ${MIN_CLIP_S}s before the end` : null;
-  const validateEnd = (t: number) =>
-    t > source.duration + 0.05
-      ? "After the end of the video"
-      : t - draft.start < MIN_CLIP_S
-        ? `At least ${MIN_CLIP_S}s after the start`
-        : null;
 
   return (
     <div>
@@ -153,41 +147,7 @@ export function ClipTab() {
         </div>
       </Section>
 
-      <Section
-        title="Timing"
-        description={`Source timestamps. Duration ${formatTimestamp(draft.end - draft.start, { decimals: 2, forceDecimals: true })}.`}
-      >
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <TimeField label="Start" value={draft.start} validate={validateStart} onCommit={(t) => actions.setRange(t, draft.end)} />
-            <Button
-              variant="ghost"
-              size="xs"
-              className="w-full text-muted-foreground"
-              onClick={() => {
-                const t = controller.time;
-                if (!validateStart(t)) actions.setRange(t, draft.end);
-              }}
-            >
-              <CornerDownRight aria-hidden /> Set at playhead
-            </Button>
-          </div>
-          <div className="space-y-1.5">
-            <TimeField label="End" value={draft.end} validate={validateEnd} onCommit={(t) => actions.setRange(draft.start, t)} />
-            <Button
-              variant="ghost"
-              size="xs"
-              className="w-full text-muted-foreground"
-              onClick={() => {
-                const t = controller.time;
-                if (!validateEnd(t)) actions.setRange(draft.start, t);
-              }}
-            >
-              <CornerDownLeft aria-hidden /> Set at playhead
-            </Button>
-          </div>
-        </div>
-      </Section>
+      <CutsSection />
 
       <Section
         title="Why this clip"
@@ -232,5 +192,125 @@ export function ClipTab() {
         )}
       </Section>
     </div>
+  );
+}
+
+/** Segments of the clip (source / original times), total duration and the silence-removal action. */
+function CutsSection() {
+  const { controller, source, project, transcript, ui } = useEditor();
+  const draft = useDraft();
+  const actions = useEditorActions();
+  const segs = draft.segments;
+  const offsets = segmentOffsets(segs);
+  const total = totalDuration(segs);
+  const hasRanges = project.source_ranges.length > 0;
+  const words = transcriptWords(transcript);
+  const selectedId = ui.selection?.kind === "segment" ? ui.selection.id : null;
+
+  const removeSilences = () => {
+    const saved = actions.removeSilences(words);
+    if (saved > 0) toast.success(`Removed ${saved.toFixed(1)} s of silence`, { description: "Undo with ⌘Z if you prefer the original cut." });
+    else toast.info("No silences to remove", { description: `No pause of ${SILENCE_GAP_S} s or more between words.` });
+  };
+
+  return (
+    <Section
+      title="Cuts"
+      description={
+        <>
+          {segs.length} segment{segs.length === 1 ? "" : "s"} · total{" "}
+          <span className="text-foreground tabular-nums">{formatTimestamp(total, { decimals: 2, forceDecimals: true })}</span>. Source
+          timestamps{hasRanges ? " (original video times below)" : ""}.
+        </>
+      }
+      action={
+        <Button variant="ghost" size="xs" onClick={() => ui.setFragmentOpen(true)}>
+          <SquarePlus aria-hidden /> Add
+        </Button>
+      }
+    >
+      <ol className="space-y-1.5" aria-label="Segments">
+        {segs.map((seg, i) => {
+          const selected = seg.id === selectedId;
+          const validateStart = (t: number) => (t < 0 ? "Must be ≥ 0:00" : seg.end - t < MIN_SEGMENT_S ? `At least ${MIN_SEGMENT_S}s long` : null);
+          const validateEnd = (t: number) =>
+            t > source.duration + 0.05 ? "After the end of the video" : t - seg.start < MIN_SEGMENT_S ? `At least ${MIN_SEGMENT_S}s long` : null;
+          return (
+            <li
+              key={seg.id}
+              className={cn("rounded-lg border p-2", selected ? "border-primary/60 bg-primary/[0.07]" : "border-border bg-surface-2/30")}
+              onFocusCapture={() => ui.setSelection({ kind: "segment", id: seg.id })}
+            >
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px]">
+                <span className="flex h-5 min-w-5 items-center justify-center rounded bg-white/5 px-1 font-semibold tabular-nums">{i + 1}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  at {formatTimestamp(offsets[i], { decimals: 1 })} · {(seg.end - seg.start).toFixed(2)} s long
+                </span>
+                {i > 0 && seg.transition_in.type !== "none" ? (
+                  <Badge variant="outline" className="text-[10px]">
+                    {TRANSITION_LABELS[seg.transition_in.type]}
+                  </Badge>
+                ) : null}
+                <span className="ml-auto flex gap-0.5">
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`Go to segment ${i + 1}`}
+                    onClick={() => {
+                      controller.pause();
+                      controller.seek(offsets[i]);
+                      ui.setSelection({ kind: "segment", id: seg.id });
+                    }}
+                  >
+                    <Locate aria-hidden />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`Delete segment ${i + 1}`}
+                    disabled={segs.length <= 1}
+                    onClick={() => actions.deleteSegment(seg.id)}
+                  >
+                    <Trash2 aria-hidden />
+                  </Button>
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <TimeField
+                  compact
+                  label="Start"
+                  value={seg.start}
+                  validate={validateStart}
+                  onCommit={(t) => actions.applySegments(trimSegment(segs, i, "start", t, source.duration))}
+                />
+                <TimeField
+                  compact
+                  label="End"
+                  value={seg.end}
+                  validate={validateEnd}
+                  onCommit={(t) => actions.applySegments(trimSegment(segs, i, "end", t, source.duration))}
+                />
+              </div>
+              {hasRanges ? (
+                <p className="mt-1 text-[10px] text-muted-foreground tabular-nums">
+                  Original {formatTimestamp(workToOriginal(seg.start, project.source_ranges), { decimals: 1 })} –{" "}
+                  {formatTimestamp(workToOriginal(seg.end, project.source_ranges), { decimals: 1 })}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+      <div className="space-y-1.5">
+        <Button variant="outline" size="sm" className="w-full" onClick={removeSilences} disabled={words.length === 0}>
+          <AudioWaveform aria-hidden /> Remove silences
+        </Button>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          {words.length === 0
+            ? "Needs a transcript with word timing."
+            : `Cuts every pause of ${SILENCE_GAP_S} s or more between transcribed words (keeps a little air around speech). The result is regular segments you can adjust.`}
+        </p>
+      </div>
+    </Section>
   );
 }

@@ -10,5 +10,5 @@ import { fontFaceCss } from "@/lib/subtitle-render";
 export function SubtitleFontFaces({ fonts }: { fonts: FontInfo[] }) {
   const css = useMemo(() => fontFaceCss(fonts, (p) => mediaUrl(p)), [fonts]);
   if (!css) return null;
-  return <style data-clipstudio-fonts="">{css}</style>;
+  return <style data-clipper-fonts="">{css}</style>;
 }

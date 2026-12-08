@@ -230,7 +230,7 @@ class LLMClient:
         Returns Ollama's load time in seconds (≈ 0 when the model was already resident). Errors propagate like
         any other request (``LLM_UNAVAILABLE`` / ``MODEL_NOT_INSTALLED``).
         """
-        payload: dict[str, Any] = {"model": model, "prompt": "", "stream": False,
+        payload: dict[str, Any] = {"model": model, "prompt": "", "stream": False, "think": False,
                                    "options": {"num_ctx": self.num_ctx}}
         if self.keep_alive:
             payload["keep_alive"] = self.keep_alive
@@ -283,7 +283,7 @@ class LLMClient:
 
         async def _do() -> httpx.Response:
             async with self._client(timeout=min(self.timeout, 30.0)) as client:
-                return await client.post("/api/generate", json={"model": model, "keep_alive": 0})
+                return await client.post("/api/generate", json={"model": model, "keep_alive": 0, "think": False})
 
         try:
             await self._cancellable(_do(), token)

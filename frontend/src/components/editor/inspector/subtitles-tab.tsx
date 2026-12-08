@@ -13,6 +13,7 @@ import { subtitlesUrl } from "@/lib/api/client";
 import { useRegenerateSubtitles } from "@/lib/api/hooks";
 import type { SubtitleCue } from "@/lib/api/types";
 import { activeCue } from "@/lib/subtitle-render";
+import { totalDuration } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 
 import { useDraft, useEditor } from "../editor-context";
@@ -57,7 +58,7 @@ export function SubtitlesTab() {
   const [confirmRegen, setConfirmRegen] = useState(false);
   const track = draft.subtitle_track;
   const cues = track?.cues ?? [];
-  const clipDur = draft.end - draft.start;
+  const clipDur = totalDuration(draft.segments);
   const busy = regen.isPending;
 
   const run = async (language: string | null) => {
@@ -88,7 +89,7 @@ export function SubtitlesTab() {
   };
 
   const addAtPlayhead = () => {
-    const at = Math.max(0, controller.time - draft.start);
+    const at = Math.max(0, controller.time);
     const cue = newCueAt(cues, Math.round(at * 1000) / 1000, clipDur);
     if (!cue) {
       toast.error("No room for a caption here", { description: "Move the playhead to a gap between captions." });
@@ -223,8 +224,7 @@ function CueList() {
   const draft = useDraft();
   const track = draft.subtitle_track;
   const cues = track?.cues ?? [];
-  const clipStart = draft.start;
-  const activeId = usePlayerSelector(controller, (c) => activeCue(track, c.time - clipStart)?.id ?? -1);
+  const activeId = usePlayerSelector(controller, (c) => activeCue(track, c.time)?.id ?? -1);
   const listRef = useRef<HTMLOListElement>(null);
 
   // reveal the selected caption (e.g. picked on the timeline)
@@ -268,7 +268,7 @@ const CueRow = memo(function CueRow({
   // read the latest draft at call time (the row is memoized on its own cue)
   const fresh = () => {
     const d = store.getState().draft;
-    return { clipStart: d.start, clipDur: d.end - d.start, cues: d.subtitle_track?.cues ?? [] };
+    return { clipStart: 0, clipDur: totalDuration(d.segments), cues: d.subtitle_track?.cues ?? [] };
   };
 
   const setCue = (fn: (c: SubtitleCue) => SubtitleCue) =>

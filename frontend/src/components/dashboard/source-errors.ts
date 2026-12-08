@@ -27,7 +27,7 @@ export function describeSourceError(err: unknown): FriendlyError {
     case "network_error":
       return make(
         "Backend not reachable",
-        `ClipStudio can't reach the local backend at ${API_BASE_URL}. Start it and try again.`,
+        `Clipper can't reach the local backend at ${API_BASE_URL}. Start it and try again.`,
         true,
       );
     case "invalid_url":
@@ -39,11 +39,11 @@ export function describeSourceError(err: unknown): FriendlyError {
     case "video_unavailable":
       return make("Video unavailable", msg || "The video was removed or is not available.");
     case "video_drm":
-      return make("Protected content", "This video is DRM-protected. ClipStudio never bypasses copy protection.");
+      return make("Protected content", "This video is DRM-protected. Clipper never bypasses copy protection.");
     case "login_required":
       return make(
         "Sign-in required",
-        "This video requires an account (age or membership restricted). ClipStudio doesn't use browser cookies or bypass restrictions.",
+        "This video requires an account (age or membership restricted). Clipper doesn't use browser cookies or bypass restrictions.",
       );
     case "download_not_authorized":
       return make("Download not authorized", msg || "The platform doesn't allow downloading this video.");

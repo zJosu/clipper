@@ -89,6 +89,7 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = {
   reanalyze: "Re-analysis",
   preview: "Preview render",
   export: "Export",
+  publish_texts: "Publish texts",
 };
 
 export const PIPELINE_STAGE_LABELS: Record<PipelineStageKey, string> = {

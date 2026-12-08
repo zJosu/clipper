@@ -155,6 +155,7 @@ async def test_preload_uses_same_context_and_reports_load_time() -> None:
     assert load_s == pytest.approx(9.5)
     req = rec.requests[0]
     assert req["path"] == "/api/generate"
+    assert req["body"]["think"] is False
     assert req["body"]["prompt"] == "" and req["body"]["options"] == {"num_ctx": 16384}
     assert req["body"]["keep_alive"] == "15m"
     with pytest.raises(AppError) as ei:
@@ -170,7 +171,7 @@ async def test_unload_only_when_loaded() -> None:
     rec = Recorder([ps, httpx.Response(200, json={"done": True})])
     assert await _client(rec).unload("qwen3.5:9b") is True
     assert [r["path"] for r in rec.requests] == ["/api/ps", "/api/generate"]
-    assert rec.requests[1]["body"] == {"model": "qwen3.5:9b", "keep_alive": 0}
+    assert rec.requests[1]["body"] == {"model": "qwen3.5:9b", "keep_alive": 0, "think": False}
     rec2 = Recorder([httpx.Response(200, json={"models": []})])
     assert await _client(rec2).unload("qwen3.5:9b") is False
     assert [r["path"] for r in rec2.requests] == ["/api/ps"]

@@ -143,14 +143,13 @@ function RenderedPreview() {
   const { base, draft } = useDraftState();
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const url = mediaUrl(base.preview_url);
-  const start = draft.start;
-  const duration = base.duration;
 
   useEffect(() => {
     if (!video) return;
-    // the rendered file carries the real output audio (volume boost, loudness normalization, cut silences)
-    return controller.addFollower({ el: video, offset: () => start, bounds: () => [0, duration], audio: true });
-  }, [video, controller, start, duration]);
+    // the rendered file IS the output timeline and carries the real output audio (volume boost, loudness
+    // normalization, transition dips): it follows the output clock 1:1
+    return controller.addFollower({ el: video, offset: () => 0, audio: true });
+  }, [video, controller]);
 
   if (!url) {
     return (

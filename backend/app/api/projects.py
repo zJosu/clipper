@@ -31,7 +31,11 @@ from app.schemas.api import (
     UrlSource,
 )
 from app.schemas.common import ClipOrigin, ClipSort, ClipStatus, JobKind, JobStatus, ProjectStatus, SourceType
-from app.schemas.editing import ExportSettings
+from app.schemas.composition import ClipSegment
+from app.schemas.editing import ExportSettings, SubtitleTrack
+from app.schemas.settings import GenerationSettings
+from app.services import source_ranges
+from app.services import templates as svc_templates
 from app.services.clips import (
     clip_counts,
     clip_to_read,
@@ -45,10 +49,12 @@ from app.services.clips import (
     project_media_info,
     project_read_from_db,
     project_settings,
+    project_source_ranges,
     project_to_summary,
     publish_clip,
     publish_clips_changed,
     publish_project,
+    set_clip_segments,
     svc,
 )
 
@@ -79,6 +85,13 @@ def validate_clip_range(start: float, end: float, duration: float | None) -> Non
     if duration is not None and end > duration + DURATION_TOLERANCE_S:
         raise AppError(ErrorCode.VALIDATION, f"The clip ends after the end of the video ({duration:.2f} s)",
                        details={"duration": duration})
+
+
+def _keep_ranges(project: Project, settings: GenerationSettings) -> dict[str, Any]:
+    """Stored settings for an edit: the source ranges chosen at creation are kept (the working media and its
+    analysis cache are tied to them; changing the parts of the video means creating another project)."""
+    stored = project_settings(project).ranges
+    return settings.model_copy(update={"ranges": stored}).model_dump(mode="json")
 
 
 def _fmt_ts(t: float) -> str:
@@ -128,10 +141,11 @@ async def create_project(body: ProjectCreate, session: SessionDep, jobs: JobsDep
         rights = rights_svc.assess_rights(meta)
         rights_svc.validate_confirmation(rights, conf)
         attribution = rights_svc.build_attribution(meta, rights, conf.basis, conf.note)
+        ranges = source_ranges.normalize_ranges(body.settings.ranges, meta.duration)  # 422 before any download
         project = Project(
             source_type=source_type.value,
             source_url=url,
-            media_key=metadata.media_key_for_url(meta),
+            media_key=source_ranges.range_media_key(metadata.media_key_for_url(meta), ranges),
             title=meta.title or "Untitled",
             author=meta.author,
             author_url=meta.author_url,
@@ -147,6 +161,7 @@ async def create_project(body: ProjectCreate, session: SessionDep, jobs: JobsDep
         if upload.project_id and session.get(Project, upload.project_id) is not None:
             raise AppError(ErrorCode.CONFLICT, "This upload is already used by another project")
         duration = (upload.media_info or {}).get("duration")
+        ranges = source_ranges.normalize_ranges(body.settings.ranges, float(duration) if duration else None)
         project = Project(
             source_type=SourceType.LOCAL.value,
             upload_id=upload.id,
@@ -154,7 +169,8 @@ async def create_project(body: ProjectCreate, session: SessionDep, jobs: JobsDep
             duration=float(duration) if duration else None,
         )
     project.instructions = body.instructions
-    project.settings = body.settings.model_dump(mode="json")
+    # v2: ranges stored normalised (sorted, merged, clamped; [] when they cover the whole video)
+    project.settings = body.settings.model_copy(update={"ranges": ranges}).model_dump(mode="json")
     project.rights_confirmation = conf.model_dump(mode="json")
     project.rights_confirmed_at = now
     project.status = ProjectStatus.QUEUED.value
@@ -179,7 +195,9 @@ async def read_project(project_id: str, session: SessionDep) -> ProjectRead:
 
 @router.patch("/{project_id}", response_model=ProjectRead, responses=errors(404, 422))
 async def update_project(project_id: str, body: ProjectUpdate, session: SessionDep) -> ProjectRead:
-    """Edit title, instructions or generation settings (use ``/reanalyze`` to apply them to clips)."""
+    """Edit title, instructions or generation settings (use ``/reanalyze`` to apply them to clips).
+
+    ``settings.ranges`` cannot change after creation (the stored ranges are kept)."""
     project = get_project(session, project_id)
     data = body.model_dump(exclude_unset=True)
     if data.get("title") is not None:
@@ -190,7 +208,7 @@ async def update_project(project_id: str, body: ProjectUpdate, session: SessionD
     if data.get("instructions") is not None:
         project.instructions = str(data["instructions"])
     if body.settings is not None:
-        project.settings = body.settings.model_dump(mode="json")
+        project.settings = _keep_ranges(project, body.settings)
     project.updated_at = utcnow()
     session.add(project)
     session.commit()
@@ -256,7 +274,7 @@ async def reanalyze_project(project_id: str, body: ReanalyzeRequest, session: Se
     if body.instructions is not None:
         project.instructions = body.instructions
     if body.settings is not None:
-        project.settings = body.settings.model_dump(mode="json")
+        project.settings = _keep_ranges(project, body.settings)
     project.updated_at = utcnow()
     session.add(project)
     session.commit()
@@ -278,11 +296,13 @@ async def project_transcript(project_id: str, session: SessionDep) -> Transcript
 
 @router.get("/{project_id}/scenes", response_model=SceneList, responses=errors(404))
 async def project_scenes(project_id: str, session: SessionDep) -> SceneList:
-    """Detected scene list."""
-    scenes = load_scenes(get_project(session, project_id))
+    """Detected scene list (plus a cut at every join between imported source ranges)."""
+    project = get_project(session, project_id)
+    scenes = load_scenes(project)
     if scenes is None:
         raise not_found("Scenes of project", project_id)
-    return scenes
+    # v2: joins between imported source ranges are hard cuts (same list the pipeline used)
+    return source_ranges.split_scenes_at(scenes, source_ranges.boundary_work_times(project_source_ranges(project)))
 
 
 @router.get("/{project_id}/waveform", response_model=Waveform, responses=errors(404))
@@ -340,7 +360,15 @@ async def create_manual_clip(project_id: str, body: ClipCreate, session: Session
                                        remove_silences=settings.remove_silences).model_dump(mode="json"),
         attribution_text=str((project.attribution or {}).get("text") or ""),
     )
+    set_clip_segments(clip, [ClipSegment(id="s1", start=body.start, end=body.end)])  # v2: one segment
     track = ensure_subtitle_track(clip, project, transcript=transcript)
+    template = svc_templates.template_for_new_clips(session, settings.template_id)
+    if template is not None:  # brand template of the project (or the app default); no LLM call here
+        signals = svc_templates.load_project_signals(session, project)
+        await asyncio.to_thread(svc_templates.apply_template, template, clip, project, template_id=template.id,
+                                signals=signals)
+        svc_templates.respect_automation_settings(clip, settings)
+        track = SubtitleTrack.model_validate(clip.subtitle_track) if clip.subtitle_track else None
     clip.subtitles_enabled = settings.subtitles_enabled and bool(track and track.cues)
     session.add(clip)
     session.commit()

@@ -60,7 +60,15 @@ from app.schemas.api import (
 )
 from app.schemas.common import ClipOrigin, ClipStatus, JobKind, JobStatus, ProjectStatus, SourceType
 from app.schemas.composition import ClipSegment, PublishTexts, SourceRangeMap, TextOverlay, ZoomEvent
-from app.schemas.editing import ExportSettings, ReframePlan, RenderSpec, SubtitleStyle, SubtitleTrack
+from app.schemas.editing import (
+    ExportSettings,
+    ReframePlan,
+    RenderSegment,
+    RenderSpec,
+    RenderZoom,
+    SubtitleStyle,
+    SubtitleTrack,
+)
 from app.schemas.media import Attribution, MediaInfo, RightsAssessment, RightsConfirmation, SourceMetadata
 from app.schemas.settings import AppSettings, GenerationSettings
 
@@ -119,6 +127,35 @@ def clip_segments(clip: Clip) -> list[ClipSegment]:
     """v2 segments of a clip; legacy clips (no stored segments) are one segment [start, end]."""
     segs = _parse_list(ClipSegment, clip.segments)
     return segs or [ClipSegment(id="s1", start=clip.start, end=clip.end)]
+
+
+def segments_duration(segments: list[ClipSegment]) -> float:
+    """Output duration of a clip = its segments concatenated (§16.1)."""
+    return sum(s.end - s.start for s in segments)
+
+
+def clip_output_duration(clip: Clip) -> float:
+    return segments_duration(clip_segments(clip))
+
+
+def set_clip_segments(clip: Clip, segments: list[ClipSegment]) -> None:
+    """Store ``segments`` and keep ``clip.start``/``clip.end`` as their envelope in work time (used by sorting,
+    the library and v1 consumers)."""
+    clip.segments = [s.model_dump(mode="json") for s in segments]
+    clip.start = min(s.start for s in segments)
+    clip.end = max(s.end for s in segments)
+
+
+def clip_overlays(clip: Clip) -> list[TextOverlay]:
+    return _parse_list(TextOverlay, clip.overlays)
+
+
+def clip_zooms(clip: Clip) -> list[ZoomEvent]:
+    return _parse_list(ZoomEvent, clip.zooms)
+
+
+def project_source_ranges(project: Project) -> list[SourceRangeMap]:
+    return _parse_list(SourceRangeMap, project.source_ranges)
 
 
 def _file_exists(path: str | None) -> bool:
@@ -454,7 +491,7 @@ def project_to_read(project: Project, clip_count: int, last_job: Job | None = No
         has_speech=project.has_speech,
         analysis_warnings=list(project.analysis_warnings or []),
         source_video_url=source,
-        source_ranges=_parse_list(SourceRangeMap, project.source_ranges),
+        source_ranges=project_source_ranges(project),
         last_job=job_to_read(last_job) if last_job else None,
     )
 
@@ -497,7 +534,7 @@ def clip_to_read(clip: Clip, project: Project | None) -> ClipRead:
         status=ClipStatus(clip.status),
         start=clip.start,
         end=clip.end,
-        duration=round(max(0.0, clip.end - clip.start), 3),
+        duration=round(max(0.0, clip_output_duration(clip)), 3),  # output duration (segments concatenated)
         title=clip.title,
         description=clip.description,
         rationale=clip.rationale,
@@ -515,8 +552,8 @@ def clip_to_read(clip: Clip, project: Project | None) -> ClipRead:
         creator_notes=clip.creator_notes,
         attribution_text=clip.attribution_text,
         segments=clip_segments(clip),
-        overlays=_parse_list(TextOverlay, clip.overlays),
-        zooms=_parse_list(ZoomEvent, clip.zooms),
+        overlays=clip_overlays(clip),
+        zooms=clip_zooms(clip),
         publish=_parse(PublishTexts, clip.publish),
         template_id=clip.template_id,
         preview_url=preview_url,
@@ -530,6 +567,59 @@ def clip_to_read(clip: Clip, project: Project | None) -> ClipRead:
 
 
 # --------------------------------------------------------------------------- render spec
+def render_segments_of(segments: list[ClipSegment]) -> list[RenderSegment]:
+    """``RenderSpec.segments`` of a clip's segments (same as ``rendering.render_segments``)."""
+    return [RenderSegment(start=s.start, end=s.end, transition_in=s.transition_in.type,
+                          transition_duration=s.transition_in.duration) for s in segments]
+
+
+def render_zooms_of(zooms: list[ZoomEvent]) -> list[RenderZoom]:
+    """``RenderSpec.zooms`` of a clip's zooms (same as ``rendering.render_zooms``)."""
+    return [RenderZoom(start=z.start, end=z.end, scale=z.scale, x=z.x, y=z.y, ease=z.ease) for z in zooms]
+
+
+@dataclass(frozen=True)
+class BrandFiles:
+    """Brand elements of a clip's template resolved to files (from ``templates.brand_assets_for``)."""
+
+    fields: dict[str, Any]  # RenderSpec fields (watermark_* / intro_* / outro_*)
+    watermark: Any = None  # composition.Watermark | None
+    intro: Any = None  # composition.Bumper | None
+    outro: Any = None
+    asset_paths: dict[str, Path] | None = None
+
+
+def clip_brand(clip: Clip, *, include_bumpers: bool) -> BrandFiles:
+    """Watermark (+ intro/outro when ``include_bumpers``) of the clip's brand template, resolved to files.
+
+    Missing templates or asset files are skipped (the clip renders without them). Images used as bumpers are shown
+    for ``Bumper.duration``; videos keep their own length (capped by the renderer).
+    """
+    if not clip.template_id:
+        return BrandFiles(fields={})
+    templates = importlib.import_module("app.services.templates")
+    with session_scope() as s:
+        brand = templates.brand_assets_for(s, clip.template_id)
+    fields: dict[str, Any] = {}
+    paths: dict[str, Path] = {}
+    if brand.watermark is not None and brand.watermark_file is not None:
+        wm = brand.watermark
+        fields.update(watermark_path=brand.watermark_file.path, watermark_position=wm.position,
+                      watermark_scale=wm.scale, watermark_opacity=wm.opacity, watermark_margin=wm.margin)
+        paths[wm.asset_id] = Path(brand.watermark_file.path)
+    intro = outro = None
+    if include_bumpers:
+        for name, bumper, file in (("intro", brand.intro, brand.intro_file), ("outro", brand.outro, brand.outro_file)):
+            if bumper is None or file is None:
+                continue
+            fields[f"{name}_path"] = file.path
+            fields[f"{name}_duration"] = bumper.duration if file.kind == "image" else None
+            paths[bumper.asset_id] = Path(file.path)
+        intro, outro = brand.intro if brand.intro_file else None, brand.outro if brand.outro_file else None
+    return BrandFiles(fields=fields, watermark=brand.watermark if brand.watermark_file else None, intro=intro,
+                      outro=outro, asset_paths=paths)
+
+
 def build_render_spec(
     clip: Clip,
     project: Project,
@@ -543,9 +633,16 @@ def build_render_spec(
 ) -> RenderSpec:
     """Build the ``RenderSpec`` of a clip (shared by previews, exports and ``preview_stale``).
 
+    v2 composition: several segments → ``RenderSpec.segments`` (output = segments concatenated, transitions at the
+    cuts; ``remove_silences`` does not apply: silences are removed as visible segments). One segment → the v1
+    single-range graph (``start``/``end`` + optional silence removal), byte-identical to v1 when no v2 feature
+    is used. Both carry the zooms, ONE ASS file (subtitles + text overlays, output time) and the template's
+    watermark. Intro/outro bumpers are added to exports only: previews keep the editor's output timeline (t = 0
+    is the first frame of the clip).
+
     With ``write_files=False`` nothing is written (pure); otherwise the ASS file referenced by the spec is written
-    into the clip directory. The ASS file name embeds a hash of its content, so any subtitle change changes the
-    spec hash.
+    into the clip directory. The ASS file name embeds a hash of its content, so any subtitle/overlay change changes
+    the spec hash.
     """
     rendering = svc("rendering")
     info = project_media_info(project)
@@ -559,20 +656,30 @@ def build_render_spec(
     if preview:
         fps = min(fps, 30.0)
 
+    segments = clip_segments(clip)
+    multi = len(segments) > 1
+    start, end = (segments[0].start, segments[0].end) if not multi else (clip.start, clip.end)
     keep: list[tuple[float, float]] | None = None
-    if es.remove_silences:
+    if es.remove_silences and not multi:
         signals = audio_signals or load_audio_signals(project)
         if signals is not None:
-            keep = rendering.keep_segments_from_silences(signals.silences, clip.start, clip.end, es.min_silence_s)
+            keep = rendering.keep_segments_from_silences(signals.silences, start, end, es.min_silence_s)
 
     cdir = clip_dir_path(project.id, clip.id)
     ass_path: Path | None = None
     track = _parse(SubtitleTrack, clip.subtitle_track)
-    if clip.subtitles_enabled and track is not None and track.cues and (preview or es.burn_subtitles):
+    burn_subs = bool(clip.subtitles_enabled and track is not None and track.cues and (preview or es.burn_subtitles))
+    overlays = clip_overlays(clip)
+    if burn_subs or overlays:
         subtitles = svc("subtitles")
         style = _parse(SubtitleStyle, clip.subtitle_style or {}) or SubtitleStyle()
-        timed = subtitles.retime_track(track, keep) if keep else track
-        text: str = subtitles.to_ass(timed, style, out_w, out_h)
+        timed = None
+        if burn_subs and track is not None:
+            timed = subtitles.retime_track(track, keep) if keep else track
+        if overlays:
+            text: str = subtitles.to_ass(timed, style, out_w, out_h, overlays=overlays)
+        else:
+            text = subtitles.to_ass(timed, style, out_w, out_h)
         kind = "preview" if preview else "export"
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
         ass_path = cdir / f"subs_{kind}_{digest}.ass"
@@ -593,6 +700,7 @@ def build_render_spec(
         with session_scope() as s:
             prefer_hw_encoder = effective_config(s).prefer_hw_encoder
     prefer_hw = prefer_hw_encoder
+    brand = clip_brand(clip, include_bumpers=not preview)
 
     return RenderSpec(
         source_path=str(project.media_path),
@@ -600,8 +708,8 @@ def build_render_spec(
         source_height=info.height,
         source_fps=src_fps,
         source_has_audio=info.has_audio,
-        start=clip.start,
-        end=clip.end,
+        start=start,
+        end=end,
         output_path=str(output_path),
         out_width=out_w,
         out_height=out_h,
@@ -612,6 +720,9 @@ def build_render_spec(
         volume=clip.volume,
         normalize_audio=es.normalize_audio,
         keep_segments=keep,
+        segments=render_segments_of(segments) if multi else None,
+        zooms=render_zooms_of(clip_zooms(clip)),
+        **brand.fields,
         preview=preview,
         encoder=rendering.choose_encoder(prefer_hw),
         video_bitrate_mbps=None if preview else es.video_bitrate_mbps,
@@ -638,8 +749,21 @@ def ensure_subtitle_track(
         clip.subtitle_track = None
         return None
     style = _parse(SubtitleStyle, clip.subtitle_style or {}) or SubtitleStyle()
-    track: SubtitleTrack = svc("subtitles").build_track(transcript, clip.start, clip.end, style, transcript.language)
+    track = build_clip_track(transcript, clip_segments(clip), style)
     clip.subtitle_track = track.model_dump(mode="json")
+    return track
+
+
+def build_clip_track(transcript: Transcript, segments: list[ClipSegment], style: SubtitleStyle,
+                     language: str | None = None) -> SubtitleTrack:
+    """Subtitle track of a clip in OUTPUT time: one range → ``build_track``; several segments →
+    ``build_track_for_segments`` (cues never span a cut)."""
+    subtitles = svc("subtitles")
+    lang = language or transcript.language
+    if len(segments) == 1:
+        track: SubtitleTrack = subtitles.build_track(transcript, segments[0].start, segments[0].end, style, lang)
+    else:
+        track = subtitles.build_track_for_segments(transcript, segments, style, lang)
     return track
 
 

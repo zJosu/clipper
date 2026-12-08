@@ -26,10 +26,12 @@ export interface RightsConfirmationFormProps {
   onChange: (v: RightsDraft) => void;
   rights: RightsAssessment | null;
   disabled?: boolean;
+  /** Several sources share this declaration (Multiple URLs mode). */
+  plural?: boolean;
 }
 
 /** Required declaration of authorization before importing a source. */
-export function RightsConfirmationForm({ value, onChange, rights, disabled }: RightsConfirmationFormProps) {
+export function RightsConfirmationForm({ value, onChange, rights, disabled, plural }: RightsConfirmationFormProps) {
   const checkId = useId();
   const noteId = useId();
   const showCcNote = rights?.license_kind === "creative_commons" || rights?.claimed_license === "creative_commons";
@@ -49,10 +51,11 @@ export function RightsConfirmationForm({ value, onChange, rights, disabled }: Ri
           <ShieldCheck className="size-4" aria-hidden />
         </div>
         <div className="space-y-1">
-          <p className="text-sm font-medium">Confirm your rights to this video</p>
+          <p className="text-sm font-medium">Confirm your rights to {plural ? "these videos" : "this video"}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            ClipStudio only processes content you are allowed to reuse. Your declaration is stored with the project
-            and included in the attribution of every exported clip.
+            Clipper only processes content you are allowed to reuse. Your declaration is stored with{" "}
+            {plural ? "every project (each video is still checked on its own)" : "the project"} and included in the
+            attribution of every exported clip.
             {showCcNote ? (
               <>
                 {" "}
@@ -75,7 +78,7 @@ export function RightsConfirmationForm({ value, onChange, rights, disabled }: Ri
           aria-required
         />
         <label htmlFor={checkId} className="cursor-pointer text-sm leading-snug">
-          I own this content or have permission to reuse it
+          I own {plural ? "these videos" : "this content"} or have permission to reuse {plural ? "them" : "it"}
         </label>
       </div>
 

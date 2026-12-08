@@ -391,6 +391,39 @@ Decisiones de integración:
 - Nº de keyframes descritos por el VLM = `clips.vision_frame_budget(duration, transcript)`: 1 cada 8 s sin
   diálogo / diálogo escaso, 1 cada 30 s con diálogo denso (≥ 60 palabras/min), entre 6 y 40.
 
+### A.2 Módulos v2 (ARCHITECTURE §16)
+
+```python
+# services/timeline.py (⇄ frontend lib/timeline.ts)
+r3, bounds, offsets, total_duration, cut_points, out_to_src, locate_src, src_to_out
+remap_point, remap_interval, remap_keyframes, remap_reframe, remap_cues, remap_track, remap_overlays, remap_zooms
+remap_all(old_segments, new_segments, reframe, track, overlays, zooms) -> Remapped(reframe, track, overlays, zooms)
+segments_from_silences(clip_start, clip_end, silences, min_silence_s) -> list[ClipSegment]
+validate_segments(segments, work_duration) -> list[ClipSegment]          # VALIDATION
+work_to_original(t, ranges); original_ranges(start, end, ranges)
+# services/zoom.py (⇄ lib/zoom.ts): smoothstep, envelope, zoom_at, visible_window, build_zoom_filter(zooms, fps, punches)
+# services/rendering.py: plan_render(spec) -> RenderPlan (frame grid, intro/outro), output_duration (con bumpers),
+#   render_segments, render_zooms, brand_fields, probe_bumper, watermark_box
+# services/subtitles.py: compose_ass / to_ass(track, style, overlays, W, H) (o forma v1 + overlays=),
+#   build_track_for_segments(transcript, segments, style, language), shift_track, layout_overlay, OVERLAY_PRESETS
+# services/export.py: ExportInput(+ segments, overlays, zooms, watermark, intro, outro, asset_paths, source_ranges)
+# services/source_ranges.py: normalize_ranges, range_media_key, build_maps, work_to_orig, orig_to_work,
+#   boundary_work_times, crosses_boundary, clamp_to_piece, piece_bounds, split_scenes_at(scenes, cuts)
+# services/importer.py: import_url_ranges / import_local_ranges(…) -> (Path, list[SourceRangeMap]), saved_range_maps
+# services/storyboard.py: build_storyboard(url=|path=, count, media_key=, duration=) -> Storyboard
+# services/autoedit.py: generate_hooks(items, language, llm, model, token) -> {clip_id: text},
+#   suggest_hook, suggest_zooms(segments, words, audio, visual, *, reframe, src_w, src_h, aspect, hook_line),
+#   build_hook_overlay(text, clip_duration=, duration=, style=, animation=, origin=)
+# services/publish.py: generate_publish_texts(...), generate_for_clip, PublishTextsRunner (job publish_texts)
+# services/templates.py: CRUD, apply_template(template, clip, project, *, template_id, signals, hook_text),
+#   template_for_new_clips(session, template_id), respect_automation_settings(clip, settings),
+#   replan_reframe(method, segments, visual, info, aspect, zoom), brand_assets_for(session, template_id)
+# services/clips.py: clip_segments, set_clip_segments, clip_overlays, clip_zooms, clip_output_duration,
+#   build_clip_track(transcript, segments, style), clip_brand(clip, include_bumpers=), build_render_spec (v2)
+# services/batch.py: create_batch(body, session, jobs) -> BatchProjectResult
+# services/jobs.py: register_job_handler(kind, runner); carril "ai" (publish_texts)
+```
+
 ## Apéndice B — Detalle de endpoints (contrato backend ⇄ frontend)
 
 Todas las respuestas usan los modelos de `backend/app/schemas/api.py`. Errores: `ErrorResponse`. Las URLs de medios
@@ -537,3 +570,89 @@ hook_bold, hook_box, label, outline, news, minimal.
 | `POST /api/clips/{id}/suggest-hook` | – | `{"text": str, "alternatives": [str]}` |
 | `POST /api/clips/{id}/suggest-zooms` | – | `ZoomEvent[]` (no se guardan) |
 | `GET /api/media/assets/{id}` · `GET /api/media/storyboards/{key}/{file}` | – | imagen/vídeo |
+
+### 16.9 Integración (decisiones y desviaciones respecto a lo anterior)
+**Render (preview = export).** `clips.build_render_spec` es la única fuente del `RenderSpec` (previews, exports y
+`preview_stale`):
+- Clip con **varios segmentos** → `RenderSpec.segments` (grafo por segmentos, transiciones en los cortes);
+  `export_settings.remove_silences` no se aplica (los silencios ya son cortes visibles).
+- Clip con **un segmento** (incluidos los clips v1 sin `segments`) → grafo v1 de rango único (`start`/`end`
+  + eliminación de silencios oculta si `remove_silences`), idéntico a v1 cuando no se usa nada de v2.
+- Ambos llevan zooms, **un único ASS** (subtítulos + overlays; los overlays se queman siempre) y la marca de agua de
+  la plantilla del clip (`clip.template_id` → `templates.brand_assets_for`).
+- **Intro/outro solo en exportación**: la preview conserva la línea de tiempo del editor (t = 0 es el primer frame
+  del clip). Las imágenes usan `Bumper.duration`; los vídeos, su propia duración (máx. 10 s).
+- `ClipRead.duration` = duración de salida (suma de segmentos); `start`/`end` = envolvente de los segmentos en
+  tiempo de trabajo (orden, biblioteca).
+- La huella de render cambió en v2 (campos nuevos de `RenderSpec`, `RENDER_VERSION = 2`, cabecera ASS «Clipper»):
+  los clips existentes aparecen con `preview_stale = true` hasta que se re-renderiza su preview.
+
+**`PATCH /clips/{id}`.**
+- `segments` (1–60) sustituyen a `start`/`end`. Se validan con `timeline.validate_segments` (dentro del medio de
+  trabajo, ≥ 0.2 s, ids únicos → 422).
+- Si cambian los límites y la petición no trae la pista correspondiente:
+  - encuadre SMART/CENTER → se re-planifica por segmento (`templates.replan_reframe`, corte duro en cada límite);
+    MANUAL/FIT/SPLIT → `remap_reframe`;
+  - subtítulos sin editar → se regeneran desde la transcripción (`build_track_for_segments`; traducción en segundo
+    plano si hace falta); editados, o sin transcripción en caché → `remap_track`;
+  - overlays y zooms → `remap_overlays` / `remap_zooms`.
+- Las pistas enviadas en la misma petición se toman tal cual. `subtitle_track` sigue marcándose `edited` (v1).
+- `start`/`end` en un clip de un segmento mueven ese segmento (comportamiento v1). En un clip de varios segmentos
+  → 422.
+- Overlays y zooms deben estar en `[0, total]`: el fin admite +0.05 s y se recorta; fuera de eso → 422.
+- `template_id` inexistente → 404. `publish` se guarda tal cual.
+
+**Pipeline.**
+- *Metadata*: `media_key = range_media_key(base, normalize_ranges(settings.ranges, duración))`.
+  `POST /api/projects` normaliza los tramos al crear (422 antes de descargar nada) y los guarda normalizados. Los
+  tramos **no cambian** después: PATCH del proyecto y `reanalyze` conservan los guardados.
+- *Import*: orden de preferencia:
+  1. `saved_range_maps` (reanudación);
+  2. otro proyecto con la misma clave de tramos (copia + su mapa);
+  3. otro proyecto con el vídeo completo → `import_local_ranges` sobre ese archivo (no se descarga nada);
+  4. `import_url_ranges` / `import_local_ranges`.
+
+  Las piezas de URL las lee FFmpeg directamente de las URLs de formato que resuelve yt-dlp (no `download_ranges`:
+  sin progreso, no cancelable, lento con YouTube, sin `-copyts`). `Project.source_ranges` guarda el mapa medido.
+- *Scenes*: cada unión entre piezas es un corte de escena (en el pipeline y en `GET /projects/{id}/scenes`).
+- *Select*:
+  - Una propuesta que cruza una unión se recorta a la pieza con la que más solapa (mínimo
+    `max(5 s, 0.6·min_duration)`); si no llega a ese mínimo, se descarta.
+  - En clips por señales, los `mm:ss` del título y la descripción se muestran en tiempo original.
+  - `remove_silences` → segmentos visibles (`timeline.segments_from_silences`, 0.6 s); el clip queda con
+    `export_settings.remove_silences = false`.
+  - Ganchos IA (`auto_hook`): **una** petición LLM por proyecto (`autoedit.generate_hooks`, bajo `ml_lock`; idioma
+    = `subtitle_language` → idioma de la transcripción). Sin LLM o si falla, se usa el título acortado y se avisa.
+  - Zooms IA (`auto_zoom`): `autoedit.suggest_zooms`.
+  - Plantilla (`settings.template_id`, si no la por defecto de la app): `templates.apply_template`. Después, los
+    interruptores `auto_hook`/`auto_zoom` del proyecto prevalecen (`respect_automation_settings`).
+  - La traducción de subtítulos se hace al final (tras una posible regeneración por la plantilla).
+- *Clips manuales*: un segmento y plantilla aplicada, sin llamada al LLM (gancho = título si `auto_hook`).
+- *Exportación*: con tramos, `.attribution.txt` añade «Excerpt of the original video: mm:ss–mm:ss, …» y el `.json`
+  lleva los tiempos originales por segmento.
+- *Jobs*: `publish_texts` corre en su propio carril «ai» (límite 1). Se despacha con `register_job_handler`
+  (registrado por `api/publish.py`) y también desde `PipelineRunner`.
+
+**Desviaciones de los módulos v2 (informadas por cada agente).**
+- *Timeline*: el fin de una palabra remapeada se recorta al fin de su segmento nuevo. El texto del cue se conserva
+  salvo que se hayan descartado palabras.
+- *Overlays*: `*…*` exige un carácter no blanco en cada extremo (`5 * 3 = *15*` solo acentúa «15»). El ancho es
+  estimado (3–10 % de error). En texto con caja se dibuja una caja por línea.
+- *Transiciones*:
+  - `flash_white` se hace con `eq` (mezcla lineal hacia blanco);
+  - la duración se limita al segmento vecino más corto;
+  - `glitch` = desplazamiento de croma + jitter horizontal determinista;
+  - se ignoran en el grafo v1.
+- *Zoom*: sin zoom activo, el centro es (0.5, 0.5); en empate gana el primero de la lista. Se implementa con
+  `perspective`, cuyo contador de frames empieza en 1 (comprobado por el test de paridad).
+- *Bumpers*: sin marca de agua ni subtítulos sobre intro/outro; su audio se normaliza aparte.
+- *Ganchos*: ≤ 8 palabras. Si el modelo se pasa, se corta en un límite de cláusula o se quitan las palabras
+  funcionales finales.
+- *Rutas LLM*: `suggest-hook` y `publish-texts` responden 503 (LLM no disponible) o 409 (`ml_lock` ocupado
+  > 300 s) en lugar de caer a un resultado sin LLM. El job `publish_texts` falla si falla algún clip.
+- *Storyboard*: el intervalo de YouTube se estima (yt-dlp no lo expone). Los capítulos salen de yt-dlp o de líneas
+  `00:00 Título` de la descripción.
+- *Assets*: SVG solo si FFmpeg tiene librsvg (el `ffmpeg-full` instalado no la tiene → 422 con indicación de
+  exportar PNG).
+- *Lotes*: un probe ≤ 3 a la vez; duplicados por URL canónica y por `media_key`; `settings.ranges` → 422;
+  `ProjectRead` no expone `batch_id` (solo en BD).

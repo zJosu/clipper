@@ -4,7 +4,7 @@ import { ApiError } from "@/lib/api/client";
 import { DEFAULT_EXPORT_SETTINGS, DEFAULT_SUBTITLE_STYLE } from "@/lib/api/constants";
 import type { ClipRead, ClipUpdate } from "@/lib/api/types";
 
-import { ClipDraftStore, validateDraft } from "../draft-store";
+import { COALESCE_MS, ClipDraftStore, validateDraft } from "../draft-store";
 
 function makeClip(over: Partial<ClipRead> = {}): ClipRead {
   return {
@@ -131,5 +131,88 @@ describe("ClipDraftStore", () => {
       ),
     ).toMatch(/Caption 1/);
     expect(validateDraft(d, ["title"], 60)).toBeNull();
+  });
+
+  it("undo/redo over the whole draft; quick typing coalesces into one step", async () => {
+    const save = vi.fn(async (_id: string, patch: ClipUpdate) => makeClip({ ...(patch as Partial<ClipRead>), updated_at: "2026-12-06T10:00:05Z" }));
+    const store = new ClipDraftStore(makeClip(), { save, onSaved: () => undefined, sourceDuration: 60, debounceMs: 100 });
+    expect(store.canUndo).toBe(false);
+    store.update("title", "A");
+    store.update("title", "AB"); // same field within COALESCE_MS → same step
+    vi.advanceTimersByTime(COALESCE_MS + 10);
+    store.update("volume", 1.5);
+    expect(store.getState().canUndo).toBe(true);
+    expect(store.undo()).toBe(true);
+    expect(store.getState().draft.volume).toBe(1);
+    expect(store.getState().draft.title).toBe("AB");
+    expect(store.undo()).toBe(true);
+    expect(store.getState().draft.title).toBe("Title");
+    expect(store.undo()).toBe(false);
+    expect(store.redo()).toBe(true);
+    expect(store.getState().draft.title).toBe("AB");
+    expect(store.getState().canRedo).toBe(true);
+    // a new edit clears the redo stack
+    store.update("description", "d");
+    expect(store.canRedo).toBe(false);
+  });
+
+  it("history survives autosave and undo saves the restored value", async () => {
+    const save = vi.fn(async (_id: string, patch: ClipUpdate) => makeClip({ ...(patch as Partial<ClipRead>), updated_at: "2026-12-06T10:00:05Z" }));
+    const store = new ClipDraftStore(makeClip(), { save, onSaved: () => undefined, sourceDuration: 60, debounceMs: 100 });
+    store.update("title", "Saved");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(store.canUndo).toBe(true);
+    store.undo();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1][1]).toEqual({ title: "Title" });
+  });
+
+  it("a gesture is one undo step", () => {
+    const store = new ClipDraftStore(makeClip(), { save: vi.fn(), onSaved: () => undefined, sourceDuration: 60 });
+    const release = store.suspend();
+    store.update("zooms", [{ id: "z1", start: 1, end: 2, scale: 1.2, x: 0.5, y: 0.5, ease: 0.2, origin: "user" }]);
+    store.update("zooms", (z) => z.map((e) => ({ ...e, start: 1.5, end: 2.5 })));
+    store.update("volume", 0.5);
+    expect(store.canUndo).toBe(false);
+    release();
+    expect(store.canUndo).toBe(true);
+    store.undo();
+    expect(store.getState().draft.zooms).toEqual([]);
+    expect(store.getState().draft.volume).toBe(1);
+    expect(store.canUndo).toBe(false);
+    // an empty gesture records nothing
+    store.suspend()();
+    expect(store.canUndo).toBe(false);
+  });
+
+  it("history: false and breakCoalescing", () => {
+    const store = new ClipDraftStore(makeClip(), { save: vi.fn(), onSaved: () => undefined, sourceDuration: 60 });
+    store.update("title", "x", { history: false });
+    expect(store.canUndo).toBe(false);
+    store.update("title", "y");
+    store.breakCoalescing();
+    store.update("title", "z");
+    store.undo();
+    expect(store.getState().draft.title).toBe("y");
+  });
+
+  it("acceptServer with history is undoable", () => {
+    const store = new ClipDraftStore(makeClip(), { save: vi.fn(), onSaved: () => undefined, sourceDuration: 60 });
+    store.acceptServer(makeClip({ volume: 2, template_id: "t1", updated_at: "2026-12-06T10:01:00Z" }), ["volume", "template_id"], { history: true });
+    expect(store.getState().draft.volume).toBe(2);
+    store.undo();
+    expect(store.getState().draft.volume).toBe(1);
+    expect(store.getState().draft.template_id).toBeNull();
+    expect(store.getState().dirty.has("volume")).toBe(true);
+  });
+
+  it("validateDraft checks segments, overlays and zooms", () => {
+    const d = makeClip();
+    expect(validateDraft({ ...d, segments: [] }, ["segments"], 60)).not.toBeNull();
+    expect(validateDraft({ ...d, segments: [{ id: "a", start: 5, end: 5.1, transition_in: { type: "none", duration: 0.3 } }] }, ["segments"], 60)).not.toBeNull();
+    expect(validateDraft({ ...d, segments: [{ id: "a", start: 50, end: 70, transition_in: { type: "none", duration: 0.3 } }] }, ["segments"], 60)).not.toBeNull();
+    expect(validateDraft(d, ["segments", "overlays", "zooms"], 60)).toBeNull();
   });
 });

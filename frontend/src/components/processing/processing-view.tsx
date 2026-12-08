@@ -14,6 +14,7 @@ import { JOB_KIND_LABELS } from "@/lib/api/constants";
 import { useCapabilities } from "@/lib/api/hooks";
 import type { ErrorInfo, JobRead, ProjectRead } from "@/lib/api/types";
 import { formatDuration } from "@/lib/format";
+import { formatClock, totalDuration } from "@/lib/source-ranges";
 import { cn } from "@/lib/utils";
 
 import { CommandSnippet } from "./copy-button";
@@ -216,7 +217,7 @@ export function ProcessingView({ project, job }: ProcessingViewProps) {
                 </div>
               </div>
             </div>
-            <StageList stages={stages} attention={attention} />
+            <StageList stages={stages} attention={attention} notes={importNotes(project)} />
           </section>
         </div>
 
@@ -295,4 +296,15 @@ export function ProcessingView({ project, job }: ProcessingViewProps) {
       </div>
     </div>
   );
+}
+
+/** Import hint when only parts of the source are processed (settings.ranges, original time). */
+function importNotes(project: ProjectRead): Partial<Record<string, string>> | undefined {
+  const ranges = project.settings.ranges ?? [];
+  if (ranges.length === 0) return undefined;
+  const total = totalDuration(ranges);
+  const long = (project.duration ?? 0) >= 3600;
+  return {
+    import: `Only the ${ranges.length} selected range${ranges.length === 1 ? "" : "s"} (${formatClock(total, long)} in total) ${ranges.length === 1 ? "is" : "are"} imported.`,
+  };
 }

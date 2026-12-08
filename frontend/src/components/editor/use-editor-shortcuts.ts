@@ -3,7 +3,6 @@
 import { useEffect, useRef } from "react";
 
 import type { ClipDraftStore } from "./draft-store";
-import { MIN_CLIP_S } from "./editor-utils";
 import type { PlayerController } from "./player-controller";
 import type { EditorActions } from "./use-editor-actions";
 
@@ -31,17 +30,27 @@ export const SHORTCUT_GROUPS: Array<{ title: string; items: Shortcut[] }> = [
   {
     title: "Editing",
     items: [
-      { keys: ["I"], label: "Set clip start at playhead" },
-      { keys: ["O"], label: "Set clip end at playhead" },
-      { keys: ["Del"], label: "Delete selected keyframe" },
+      { keys: ["S"], label: "Split the segment at the playhead" },
+      { keys: ["Del"], label: "Delete the selected segment, text, zoom or keyframe" },
+      { keys: ["I"], label: "Cut the segment before the playhead" },
+      { keys: ["O"], label: "Cut the segment after the playhead" },
+      { keys: ["F"], label: "Add a fragment from the source" },
+      { keys: ["T"], label: "Add a text at the playhead" },
+      { keys: ["Z"], label: "Add a zoom at the playhead" },
+      { keys: ["⌘", "Z"], label: "Undo" },
+      { keys: ["⇧", "⌘", "Z"], label: "Redo" },
+      { keys: ["Esc"], label: "Clear the selection" },
       { keys: ["G"], label: "Toggle safe-zone guides" },
       { keys: ["⌘", "S"], label: "Save now" },
-      { keys: ["Alt"], label: "Hold while dragging to disable snapping" },
     ],
   },
   {
     title: "Timeline",
     items: [
+      { keys: ["Drag"], label: "Move texts / zooms / captions; drag a segment to reorder it" },
+      { keys: ["Edges"], label: "Drag a block edge to trim or resize it" },
+      { keys: ["Alt"], label: "Hold while dragging to disable snapping" },
+      { keys: ["Dbl-click"], label: "Edit a text inline" },
       { keys: ["⌘", "Scroll"], label: "Zoom around the pointer" },
       { keys: ["="], label: "Zoom in" },
       { keys: ["-"], label: "Zoom out" },
@@ -78,8 +87,11 @@ interface ShortcutDeps {
   store: ClipDraftStore;
   actions: EditorActions;
   selectedKeyframe: number | null;
+  hasSelection: boolean;
   toggleSafeZones: () => void;
   openHelp: () => void;
+  openFragment: () => void;
+  clearSelection: () => void;
 }
 
 export function useEditorShortcuts(deps: ShortcutDeps): void {
@@ -90,11 +102,23 @@ export function useEditorShortcuts(deps: ShortcutDeps): void {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { controller, store, actions, selectedKeyframe, toggleSafeZones, openHelp } = ref.current;
+      const { controller, store, actions, selectedKeyframe, hasSelection, toggleSafeZones, openHelp, openFragment, clearSelection } =
+        ref.current;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void store.flush();
         return;
+      }
+      // undo / redo over the whole draft (text fields keep their native undo)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !isTypingTarget(e.target)) {
+        const k = e.key.toLowerCase();
+        if (k === "z" || k === "y") {
+          if (e.target instanceof HTMLElement && e.target.closest("[role=dialog],[role=alertdialog]")) return;
+          e.preventDefault();
+          if (k === "y" || e.shiftKey) store.redo();
+          else store.undo();
+          return;
+        }
       }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       if (e.target instanceof HTMLElement) {
@@ -107,7 +131,6 @@ export function useEditorShortcuts(deps: ShortcutDeps): void {
       if ((e.key === " " || e.key === "Enter") && isActivatableTarget(e.target)) return;
       // keys pressed inside open menus / dialogs belong to them
       if (e.target instanceof HTMLElement && e.target.closest("[role=dialog],[role=menu],[role=alertdialog]")) return;
-      const d = store.getState().draft;
       const key = e.key;
       let handled = true;
       switch (key) {
@@ -142,24 +165,46 @@ export function useEditorShortcuts(deps: ShortcutDeps): void {
           break;
         case "Home":
           controller.pause();
-          controller.seek(d.start);
+          controller.seek(0);
           break;
         case "End":
           controller.pause();
-          controller.seek(d.end);
+          controller.seek(controller.duration);
+          break;
+        case "s":
+        case "S":
+          controller.pause();
+          actions.splitAtPlayhead();
           break;
         case "i":
-        case "I": {
-          const t = controller.time;
-          if (d.end - t >= MIN_CLIP_S) actions.setRange(t, d.end);
+        case "I":
+          controller.pause();
+          actions.trimAtPlayhead("start");
           break;
-        }
         case "o":
-        case "O": {
-          const t = controller.time;
-          if (t - d.start >= MIN_CLIP_S) actions.setRange(d.start, t);
+        case "O":
+          controller.pause();
+          actions.trimAtPlayhead("end");
           break;
-        }
+        case "f":
+        case "F":
+          controller.pause();
+          openFragment();
+          break;
+        case "t":
+        case "T":
+          controller.pause();
+          actions.addOverlay("text");
+          break;
+        case "z":
+        case "Z":
+          controller.pause();
+          actions.addZoomAtPlayhead();
+          break;
+        case "Escape":
+          if (hasSelection) clearSelection();
+          else handled = false;
+          break;
         case "m":
         case "M":
           controller.toggleMute();
@@ -170,7 +215,8 @@ export function useEditorShortcuts(deps: ShortcutDeps): void {
           break;
         case "Delete":
         case "Backspace":
-          if (selectedKeyframe !== null) actions.deleteKeyframe(selectedKeyframe);
+          if (hasSelection) actions.deleteSelection();
+          else if (selectedKeyframe !== null) actions.deleteKeyframe(selectedKeyframe);
           else handled = false;
           break;
         case "?":

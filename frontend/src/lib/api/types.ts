@@ -28,7 +28,7 @@ export type ProjectStatus =
   | "failed"
   | "cancelled"
   | "interrupted";
-export type JobKind = "pipeline" | "reanalyze" | "preview" | "export";
+export type JobKind = "pipeline" | "reanalyze" | "preview" | "export" | "publish_texts";
 export type JobStatus =
   | "queued"
   | "running"
@@ -900,4 +900,10 @@ export interface BatchProjectResult {
 export interface ApplyTemplateRequest {
   template_id: string;
   clip_ids: string[];
+}
+
+/** POST /api/clips/{id}/suggest-hook */
+export interface SuggestHookResponse {
+  text: string;
+  alternatives: string[];
 }

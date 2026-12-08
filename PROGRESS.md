@@ -1,6 +1,6 @@
-# PROGRESS — ClipStudio AI
+# PROGRESS — Clipper (antes ClipStudio AI)
 
-Última actualización: 2026-12-06 (corrección de la revisión independiente: 33 hallazgos backend/frontend/requisitos)
+Última actualización: 2026-12-08 (integración backend v2: rangos, composición, plantillas, textos de publicación)
 
 ## Estado por fases
 
@@ -226,6 +226,74 @@ Frontend:
   teclado usa los controles nativos del vídeo); grupo de métodos de reencuadre con patrón radio (una parada de
   tabulación, flechas/Home/End).
 - Fondo de FIT en la vista previa en vivo con filtro SVG aditivo (−0.08, saturación 1.1) igual que `eq` de FFmpeg.
+
+## v2 — integración backend (2026-12-08)
+
+Renombrado a **Clipper**. Backend v2 integrado y verificado de extremo a extremo (servidor real en el puerto 8530,
+datos en `data/v2-int*`; nunca `data/` ni los puertos 8000/3000).
+
+- **Rangos de origen**: los proyectos (URL o subida) aceptan `settings.ranges`. Solo se importan esas partes
+  (`media_key` = `<base>-r<hash12>`). Se reutiliza un import previo del vídeo completo o del mismo rango. Los mapas
+  `source_ranges` se guardan en el proyecto, las escenas se cortan en las uniones y ningún clip cruza una unión
+  (`fit_to_pieces`). Los títulos y descripciones muestran el reloj del vídeo original, y la atribución de la
+  exportación incluye «Excerpt of the original video: …». Los rangos son fijos tras la creación (PATCH/reanalyze los
+  conservan) y no se admiten en lotes (422).
+- **Composición**: los clips tienen `segments` (salida = segmentos concatenados).
+  - El pipeline crea:
+    - hooks IA: una sola llamada LLM por proyecto bajo el lock ML; si falla, se usan los títulos y queda un aviso;
+    - zooms IA y segmentos sin silencios cuando `remove_silences`;
+    - la plantilla por defecto (o `settings.template_id`). Los interruptores `auto_hook`/`auto_zoom` del proyecto
+      prevalecen sobre la plantilla.
+  - `PATCH /api/clips/{id}` valida los segmentos y remapea en el servidor subtítulos, overlays, zooms y reencuadre
+    (se reconstruyen desde la transcripción si no fueron editados).
+  - Los clips antiguos se leen como un único segmento. Los clips manuales nacen con un segmento y la plantilla.
+- **Render**: un segmento usa el grafo v1; varios usan `RenderSpec.segments`. Un único ASS contiene los subtítulos y
+  los overlays. La marca de agua sale de la plantilla. Intro/outro solo en exportaciones (no en previews).
+- **Textos de publicación**: jobs `PUBLISH_TEXTS` delegados por el orquestador (carril `ai`).
+- **Migración aditiva** verificada sobre una COPIA de `data/clipper.db` (`data/v2-int-migrate`):
+  - se añaden 7 columnas;
+  - 3 proyectos y 13 clips se leen como clips heredados;
+  - preview y exportación heredadas correctas (1080×1920, 20.567 s);
+  - PATCH de segmentos y preview v2 sobre un clip migrado: OK.
+
+### Pruebas
+- `ruff` y `mypy` sin errores.
+- Unitarias: 517 passed.
+- Integración: 59 passed.
+- Lentas: 10 passed.
+- E2E v2 (`--fresh --port 8530`): `v2_local_range`, `v2_youtube_ranges`, `v2_compose`, `v2_templates`,
+  `v2_publish` y `v2_batch` → ALL PASSED.
+- E2E v1 (`local visual youtube edit restart llm`) → ALL PASSED. Pico de RSS: servidor 2.0 GB, Ollama 4.4 GB.
+
+### Tiempos v2 (MacBook Air M5, caché fría)
+- Subida local de 12 min con 1 rango de 2 min: **116 s** en total.
+  - import 1.6, transcribe 6.6, scenes 54.1, analyze 42.8, select 5.7, previews 4.6 s.
+  - Mapa exacto al fotograma (diferencia 0.00 en 3 puntos).
+- YouTube de 12 min con 2 rangos de 60 s: **123 s** en total.
+  - Se descargan 27 MB frente a unos 159 MB del vídeo completo.
+  - import 5.6, transcribe 8.0, scenes 53.9, analyze 40.9, select 6.3, previews 5.2 s.
+- Composición (2 segmentos reordenados):
+  - preview en 2.0 s;
+  - exportación con intro, marca de agua, overlay y zoom en 3.0 s.
+- Aplicar una plantilla: 0.01 s.
+- Textos de publicación: 17 s para un clip y 39 s para el proyecto (3 clips).
+- Lote (2 URL válidas y 1 inválida): 2.1 s.
+
+### Limitaciones v2
+- Todos los clips anteriores a v2 aparecen con `preview_stale=true`: cambiaron la cabecera ASS («Clipper») y los
+  campos del spec. Basta con volver a renderizar.
+- La intro/outro no se ve en las previews, solo en la exportación.
+- Los rangos no se pueden editar tras crear el proyecto.
+- `remove_silences` solo usa `keep_segments` en clips de un segmento. En clips compuestos, los silencios se
+  convierten en segmentos al seleccionar.
+- `data/v2-int-migrate` contiene una copia de la base de datos del usuario. Se puede borrar.
+
+## Cierre de la interfaz v2 antes del rediseño
+
+- Verificación sobre un build de producción limpio, con Chrome en 1440×900 y 390×844, API en 8950/8951 y almacenamiento de pruebas aislado. Se recorrieron la importación, el procesamiento, el editor, los tramos, las plantillas, los lotes, la biblioteca, la cola, los ajustes y los estados de error.
+- En la primera pasada completa, 184 de 187 comprobaciones de interfaz pasaron, con cero errores inesperados de consola o red. Al repetir las tres fases afectadas en el build corregido pasaron **42 de 42**, también con cero incidencias. Se corrigieron el desborde móvil de la plantilla y la consulta del estado final del lote por ID. Al comparar dos previews de un corte entre fotogramas, el E2E comprueba primero los relojes y admite el fotograma contiguo para medir el encuadre.
+- `npm run typecheck` genera primero los tipos de rutas de Next.js. Así funciona desde una instalación limpia, donde aún falta `.next/types`. La carga y descarga del modelo local también envían `think: false`.
+- El E2E de reinicio identifica el worker Whisper entre los descendientes de su propio servidor. Antes podía señalar como huérfano un worker de otra instancia que seguía transcribiendo correctamente. La repetición en 8951 verificó la salida del worker, la recuperación del job y la reutilización del WAV. Pasaron los 12 escenarios de API, las 517 pruebas unitarias del backend, las 273 del frontend, lint, tipos y build.
 
 ## Pendiente
 - El análisis LLM es la etapa más larga en vídeos largos (10 ventanas × ~50 s en 36 min); posible mejora:

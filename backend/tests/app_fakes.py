@@ -63,6 +63,7 @@ class FakeState:
     seen_llm: list[Any] = field(default_factory=list)
     has_audio: bool = True
     duration: float = 60.0
+    ranged_maps: list[Any] = field(default_factory=list)
 
     def hit(self, name: str) -> None:
         self.calls[name] = self.calls.get(name, 0) + 1
@@ -160,6 +161,33 @@ def build_fake_modules(state: FakeState) -> dict[str, types.ModuleType]:
         Path(dest).write_bytes(b"\xff\xd8JPEG")
         return Path(dest)
 
+    def _ranged(dest: Path, ranges: Any, duration: float | None) -> tuple[Path, list[Any]]:
+        from app.services import source_ranges
+
+        norm = source_ranges.normalize_ranges(ranges, duration)
+        out = Path(dest) / "source.mp4"
+        Path(dest).mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"FAKERANGED" * 100)
+        # pieces start 0.5 s before the requested start (keyframe snapping), like the real importer
+        maps = source_ranges.build_maps([(max(0.0, r.start - 0.5), r.end - max(0.0, r.start - 0.5)) for r in norm])
+        state.ranged_maps = maps
+        return out, maps
+
+    def import_url_ranges(url: str, meta: SourceMetadata, ranges: Any, dest: Path, token: Any = None,
+                          progress: ProgressFn = noop_progress) -> tuple[Path, list[Any]]:
+        state.hit("import_url_ranges")
+        _progress_steps(progress)
+        return _ranged(dest, ranges, meta.duration)
+
+    def import_local_ranges(src: Path, ranges: Any, dest: Path, token: Any = None,
+                            progress: ProgressFn = noop_progress) -> tuple[Path, list[Any]]:
+        state.hit("import_local_ranges")
+        _progress_steps(progress)
+        return _ranged(dest, ranges, state.duration)
+
+    imp.import_url_ranges = import_url_ranges  # type: ignore[attr-defined]
+    imp.import_local_ranges = import_local_ranges  # type: ignore[attr-defined]
+    imp.saved_range_maps = lambda dest, ranges, duration: None  # type: ignore[attr-defined]
     imp.ensure_disk_space = lambda required, path=None: None  # type: ignore[attr-defined]
     imp.import_url = import_url  # type: ignore[attr-defined]
     imp.import_local = import_local  # type: ignore[attr-defined]
@@ -244,6 +272,18 @@ def build_fake_modules(state: FakeState) -> dict[str, types.ModuleType]:
                 raise AppError(ErrorCode.MODEL_NOT_INSTALLED, f"Model {model} is not installed",
                                recoverable=True)
 
+        async def chat_json(self, model: str, system: str, user: str, schema: dict[str, Any], *,
+                            images: Any = None, temperature: float = 0.2, token: Any = None) -> dict[str, Any]:
+            """Hooks (v2): one entry per clip id of the schema enum, ``Hook <id>``."""
+            state.hit("chat_json")
+            if not state.llm_available:
+                raise AppError(ErrorCode.LLM_UNAVAILABLE, "Ollama is not running", recoverable=True)
+            refs = schema["properties"]["hooks"]["items"]["properties"]["id"]["enum"]
+            return {"hooks": [{"id": r, "text": f"Hook *{r}* now"} for r in refs]}
+
+        async def unload(self, model: str, token: Any = None) -> bool:
+            return True
+
     mods["llm"].LLMClient = LLMClient  # type: ignore[attr-defined]
 
     # ---------------------------------------------------------------- semantic / selection
@@ -292,10 +332,28 @@ def build_fake_modules(state: FakeState) -> dict[str, types.ModuleType]:
                                         "cues": [c.model_copy(update={"text": f"[{target}] {c.text}"})
                                                  for c in track.cues]})
 
+    def build_track_for_segments(transcript: Transcript, segments: Any, style: SubtitleStyle,
+                                 language: str | None) -> SubtitleTrack:
+        state.hit("build_track_for_segments")
+        cues: list[SubtitleCue] = []
+        offset = 0.0
+        for seg in segments:
+            for c in build_track(transcript, seg.start, seg.end, style, language).cues:
+                cues.append(c.model_copy(update={"id": len(cues) + 1, "start": round(c.start + offset, 3),
+                                                 "end": round(c.end + offset, 3)}))
+            offset += seg.end - seg.start
+        return SubtitleTrack(language=language, cues=cues)
+
+    def to_ass(track: SubtitleTrack | None, style: SubtitleStyle, w: int, h: int, fonts_dir: Any = None, *,
+               overlays: Any = None) -> str:
+        lines = [c.text for c in track.cues] if track else []
+        lines += [f"OVERLAY {o.text} {o.start}-{o.end}" for o in overlays or []]
+        return f"[Script Info]\nPlayResX: {w}\nPlayResY: {h}\n" + "\n".join(lines)
+
     sub.build_track = build_track  # type: ignore[attr-defined]
+    sub.build_track_for_segments = build_track_for_segments  # type: ignore[attr-defined]
     sub.retime_track = lambda track, keep: track  # type: ignore[attr-defined]
-    sub.to_ass = lambda track, style, w, h, fonts_dir=None: (  # type: ignore[attr-defined]
-        f"[Script Info]\nPlayResX: {w}\nPlayResY: {h}\n" + "\n".join(c.text for c in track.cues))
+    sub.to_ass = to_ass  # type: ignore[attr-defined]
     sub.to_srt = lambda track: "".join(  # type: ignore[attr-defined]
         f"{i + 1}\n00:00:00,000 --> 00:00:01,000\n{c.text}\n\n" for i, c in enumerate(track.cues))
     sub.translate_track = translate_track  # type: ignore[attr-defined]

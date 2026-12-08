@@ -20,5 +20,8 @@ export function summarizeSettings(s: GenerationSettings): string[] {
   if (s.source_language) parts.push(languageLabel(s.source_language));
   if (s.remove_silences) parts.push("Silences removed");
   if (s.min_score > 0) parts.push(`Min score ${s.min_score}`);
+  if (s.auto_hook) parts.push("AI hook");
+  if (s.auto_zoom) parts.push("AI zooms");
+  if (s.template_id) parts.push("Brand template");
   return parts;
 }

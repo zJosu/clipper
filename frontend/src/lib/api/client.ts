@@ -1,5 +1,5 @@
 /**
- * Typed HTTP client for the ClipStudio backend (ARCHITECTURE Appendix B).
+ * Typed HTTP client for the Clipper backend (ARCHITECTURE Appendix B).
  *
  * - `apiFetch` handles base URL, JSON encoding, query strings and error mapping to `ApiError`.
  * - `api` groups one function per endpoint; React Query hooks in `hooks.ts` wrap these.

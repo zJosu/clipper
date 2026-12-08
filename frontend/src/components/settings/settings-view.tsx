@@ -1,6 +1,7 @@
 "use client";
 
-import { Loader2, RotateCcw, Save } from "lucide-react";
+import { ExternalLink, Loader2, RotateCcw, Save } from "lucide-react";
+import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -11,9 +12,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { DEFAULT_GENERATION_SETTINGS } from "@/lib/api/constants";
-import { useCapabilities, useSettings, useUpdateSettings } from "@/lib/api/hooks";
+import { useCapabilities, useSettings, useTemplates, useUpdateSettings } from "@/lib/api/hooks";
 import type { AppSettings } from "@/lib/api/types";
 
+import { AppearancePanel } from "./appearance-section";
 import { CapabilitiesPanel } from "./capabilities-panel";
 import { GenerationSettingsForm } from "./generation-settings-form";
 
@@ -97,7 +99,10 @@ function SettingsForm({ server }: { server: AppSettings }) {
   const invalid = value.default_generation.max_duration <= value.default_generation.min_duration;
   const set = <K extends keyof AppSettings>(key: K, v: AppSettings[K]) => setDraft({ ...value, [key]: v });
 
-  const ids = { whisper: useId(), vision: useId(), hw: useId(), resume: useId() };
+  const ids = { whisper: useId(), vision: useId(), hw: useId(), resume: useId(), template: useId() };
+  const templates = useTemplates();
+  const templateMissing =
+    !!value.default_template_id && !!templates.data && !templates.data.some((t) => t.id === value.default_template_id);
   const models = caps.data?.ollama_models ?? [];
 
   const save = () =>
@@ -110,6 +115,50 @@ function SettingsForm({ server }: { server: AppSettings }) {
 
   return (
     <>
+      <Section title="Appearance" description="Logo and color theme of the app.">
+        <AppearancePanel
+          server={server}
+          onSaved={(v) => setDraft((d) => (d ? { ...d, logo_variant: v } : d))}
+        />
+      </Section>
+
+      <Section title="Brand template" description="Template preselected in the generation settings of new projects.">
+        <div className="divide-y divide-border">
+          <SettingRow
+            label="Default template"
+            htmlFor={ids.template}
+            description={
+              <>
+                {templateMissing ? "The saved template no longer exists. " : null}
+                <Link href="/templates" className="inline-flex items-center gap-1 underline-offset-4 hover:text-foreground hover:underline">
+                  Manage templates
+                  <ExternalLink className="size-3" aria-hidden />
+                </Link>
+              </>
+            }
+            control={
+              <Select
+                value={value.default_template_id && !templateMissing ? value.default_template_id : SERVER_DEFAULT}
+                onValueChange={(v) => set("default_template_id", v === SERVER_DEFAULT ? null : v)}
+                disabled={templates.isLoading || templates.isError}
+              >
+                <SelectTrigger id={ids.template} className="w-full" aria-label="Default template">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={SERVER_DEFAULT}>None</SelectItem>
+                  {(templates.data ?? []).map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            }
+          />
+        </div>
+      </Section>
+
       <Section title="Local AI models" description="Models used for clip selection, keyframe captions and transcription.">
         <div className="divide-y divide-border">
           <SettingRow

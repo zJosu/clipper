@@ -39,10 +39,15 @@ from app.schemas.analysis import ClipScores
 from app.schemas.common import ClipStatus, JobKind, StageStatus
 from app.schemas.editing import ExportSettings, ReframePlan, SubtitleStyle, SubtitleTrack
 from app.services.clips import (
+    clip_brand,
+    clip_overlays,
+    clip_segments,
+    clip_zooms,
     effective_config,
     load_audio_signals,
     project_media_info,
     project_settings,
+    project_source_ranges,
     publish_clip,
     svc,
     translate_clip_subtitles,
@@ -58,10 +63,20 @@ def _export_stage_key(clip_id: str) -> str:
     return f"export:{clip_id}"
 
 
+def _publish_runner() -> Any:
+    from app.services.publish import PublishTextsRunner
+
+    return PublishTextsRunner()
+
+
 class PipelineRunner:
-    """Production ``JobRunner``."""
+    """Production ``JobRunner``. ``publish_texts`` jobs are delegated to ``services.publish.PublishTextsRunner``
+    (also registered in the JobManager by ``api/publish.py``)."""
 
     def plan_stages(self, kind: JobKind, payload: dict[str, Any]) -> list[tuple[str, str]]:
+        if kind == JobKind.PUBLISH_TEXTS:
+            planned: list[tuple[str, str]] = _publish_runner().plan_stages(kind, payload)
+            return planned
         if kind == JobKind.PIPELINE:
             return [(st.key, st.label) for st in build_pipeline()]
         if kind == JobKind.REANALYZE:
@@ -82,6 +97,9 @@ class PipelineRunner:
             return await self._run_preview(handle)
         if handle.kind == JobKind.EXPORT:
             return await self._run_export(handle)
+        if handle.kind == JobKind.PUBLISH_TEXTS:
+            result: dict[str, Any] = await _publish_runner().run(handle)
+            return result
         raise AppError(ErrorCode.VALIDATION, f"Unknown job kind '{handle.kind}'")
 
     # ------------------------------------------------------------------ pipeline / reanalyze
@@ -291,12 +309,15 @@ async def export_one(
     with session_scope() as s:
         prefer_hw = effective_config(s).prefer_hw_encoder
 
+    segments = clip_segments(clip)
+    multi = len(segments) > 1
+    brand = clip_brand(clip, include_bumpers=True)
     export = svc("export")
     inp = export.ExportInput(
         clip_id=clip.id,
         title=clip.title,
-        start=clip.start,
-        end=clip.end,
+        start=segments[0].start if not multi else clip.start,
+        end=segments[0].end if not multi else clip.end,
         source=info,
         reframe=ReframePlan.model_validate(clip.reframe or {}),
         subtitle_track=SubtitleTrack.model_validate(clip.subtitle_track) if clip.subtitle_track else None,
@@ -304,7 +325,7 @@ async def export_one(
         subtitles_enabled=clip.subtitles_enabled,
         volume=clip.volume,
         settings=es,
-        audio_signals=load_audio_signals(project) if es.remove_silences else None,
+        audio_signals=load_audio_signals(project) if es.remove_silences and not multi else None,
         attribution_text=clip.attribution_text,
         creator_notes=clip.creator_notes,
         out_dir=out_dir,
@@ -320,6 +341,15 @@ async def export_one(
         license_label=attribution.get("license_label"),
         rights_basis=confirmation.get("basis"),
         prefer_hw_encoder=prefer_hw,
+        # v2 composition: several segments → segments graph; one segment → v1 single range (+ silence removal)
+        segments=segments if multi else None,
+        overlays=clip_overlays(clip),
+        zooms=clip_zooms(clip),
+        watermark=brand.watermark,
+        intro=brand.intro,
+        outro=brand.outro,
+        asset_paths=dict(brand.asset_paths or {}),
+        source_ranges=project_source_ranges(project),
     )
     output = await asyncio.to_thread(export.export_clip, inp, handle.token, progress)
     video, files = _output_files(output)

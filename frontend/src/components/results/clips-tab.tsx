@@ -1,13 +1,15 @@
 "use client";
 
-import { Clapperboard, FilterX, Scissors, Sparkles } from "lucide-react";
+import { Clapperboard, FilterX, Loader2, MessageSquareText, Scissors, Sparkles } from "lucide-react";
+import { toast } from "sonner";
 import { useMemo, useState } from "react";
 
 import { CardGridSkeleton, EmptyState, ErrorState, statusLabel } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CLIP_SORT_LABELS, CLIP_STATUSES } from "@/lib/api/constants";
-import { useProjectClips } from "@/lib/api/hooks";
+import { isJobActive } from "@/lib/api/constants";
+import { useGenerateProjectPublishTexts, useJobs, useProjectClips } from "@/lib/api/hooks";
 import type { ClipSort, ClipStatus, ProjectRead } from "@/lib/api/types";
 
 import { categoryLabel } from "./clip-card";
@@ -33,6 +35,19 @@ export function ClipsTab({ project, onGoToSource }: { project: ProjectRead; onGo
     [all, category, status],
   );
   const selection = useClipSelection(visible);
+  const publishJobs = useJobs({ project_id: project.id, kind: "publish_texts", limit: 5 });
+  const publishRunning = (publishJobs.data ?? []).some((j) => isJobActive(j.status));
+  const genAll = useGenerateProjectPublishTexts();
+  const generateAll = () =>
+    genAll.mutate(
+      { id: project.id },
+      {
+        onSuccess: () =>
+          toast.success("Generating publish texts for every clip", {
+            description: "Runs in the background with the local LLM; follow it in the processing queue.",
+          }),
+      },
+    );
 
   if (clips.isPending) return <CardGridSkeleton count={10} aspect="vertical" />;
   if (clips.isError) return <ErrorState error={clips.error} onRetry={() => void clips.refetch()} retrying={clips.isFetching} />;
@@ -97,6 +112,10 @@ export function ClipsTab({ project, onGoToSource }: { project: ProjectRead; onGo
             ))}
           </SelectContent>
         </Select>
+        <Button variant="outline" size="sm" onClick={generateAll} disabled={genAll.isPending || publishRunning}>
+          {genAll.isPending || publishRunning ? <Loader2 className="animate-spin" aria-hidden /> : <MessageSquareText aria-hidden />}
+          {publishRunning ? "Writing publish texts…" : "Publish texts for all"}
+        </Button>
         <p className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
           {project.selection_mode === "signals_only" ? null : <Sparkles className="size-3 text-primary" aria-hidden />}
           {visible.length === all.length ? `${all.length} clips` : `${visible.length} of ${all.length} clips`}
@@ -121,6 +140,7 @@ export function ClipsTab({ project, onGoToSource }: { project: ProjectRead; onGo
           selection={selection}
           aspect={project.settings.aspect_ratio}
           dimmed={clips.isPlaceholderData}
+          rangesFor={() => project.source_ranges}
         />
       )}
       <BatchActionBar selection={selection} />

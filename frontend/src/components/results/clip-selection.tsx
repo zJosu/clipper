@@ -1,10 +1,21 @@
 "use client";
 
-import { Loader2, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { Loader2, Palette, Settings2, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import Link from "next/link";
+import { toast } from "sonner";
 import { useCallback, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useApplyTemplate, useTemplates } from "@/lib/api/hooks";
 import type { ClipRead } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
@@ -88,11 +99,71 @@ export function BatchActionBar({ selection }: { selection: ClipSelection }) {
           {pendingStatus === "rejected" ? <Loader2 className="animate-spin" aria-hidden /> : <ThumbsDown aria-hidden />}
           Reject
         </Button>
+        <ApplyTemplateMenu clips={selection.selected} />
         <ExportSelectedButton clips={selection.selected} onStarted={selection.clear} />
         <Button variant="ghost" size="icon-sm" onClick={selection.clear} aria-label="Clear selection">
           <X />
         </Button>
       </div>
     </div>
+  );
+}
+
+/** Max clip ids per POST /api/templates/apply (ApplyTemplateRequest.clip_ids). */
+const APPLY_MAX = 200;
+
+/** Apply a brand template to the selected clips (subtitle/hook style, framing, transitions, branding). */
+export function ApplyTemplateMenu({ clips }: { clips: ClipRead[] }) {
+  const templates = useTemplates();
+  const apply = useApplyTemplate({ silent: true });
+  const run = async (templateId: string, name: string) => {
+    const ids = clips.map((c) => c.id);
+    let updated = 0;
+    try {
+      for (let i = 0; i < ids.length; i += APPLY_MAX) {
+        const res = await apply.mutateAsync({ template_id: templateId, clip_ids: ids.slice(i, i + APPLY_MAX) });
+        updated += res.length;
+      }
+      toast.success(`“${name}” applied to ${updated} clip${updated === 1 ? "" : "s"}`, {
+        description: "Previews are re-rendered with the new style.",
+      });
+    } catch (err) {
+      toast.error("Couldn't apply the template", { description: err instanceof Error ? err.message : undefined });
+    }
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" disabled={apply.isPending}>
+          {apply.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Palette aria-hidden />}
+          Apply template
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="center" side="top" className="w-56">
+        <DropdownMenuLabel>Brand templates</DropdownMenuLabel>
+        {templates.isLoading ? (
+          <DropdownMenuItem disabled>
+            <Loader2 className="animate-spin" aria-hidden />
+            Loading…
+          </DropdownMenuItem>
+        ) : templates.data?.length ? (
+          templates.data.map((t) => (
+            <DropdownMenuItem key={t.id} onSelect={() => void run(t.id, t.name)}>
+              <Palette aria-hidden />
+              <span className="truncate">{t.name}</span>
+            </DropdownMenuItem>
+          ))
+        ) : (
+          <DropdownMenuItem disabled>No templates yet</DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/templates">
+            <Settings2 aria-hidden />
+            Manage templates
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

@@ -1,22 +1,34 @@
 "use client";
 
-import { ArrowRight, ChevronDown, Link2, Loader2, RotateCw, SlidersHorizontal, Wand2 } from "lucide-react";
+import { ArrowRight, ChevronDown, Layers, Link2, Loader2, RotateCw, Scissors, SlidersHorizontal, Wand2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
+import { useId, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import { GenerationSettingsForm } from "@/components/settings/generation-settings-form";
 import { summarizeSettings } from "@/components/settings/summary";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { isApiError } from "@/lib/api/client";
 import { DEFAULT_GENERATION_SETTINGS } from "@/lib/api/constants";
-import { useCreateProject, useProbeSource, useSettings, useUploadFile } from "@/lib/api/hooks";
-import type { GenerationSettings, ProbeResponse, ProjectSource } from "@/lib/api/types";
+import {
+  useBatchCreateProjects,
+  useCreateProject,
+  useProbeSource,
+  useSettings,
+  useStoryboard,
+  useUploadFile,
+} from "@/lib/api/hooks";
+import type { GenerationSettings, ProbeResponse, ProjectSource, StoryboardRequest, TimeRange } from "@/lib/api/types";
 import { useNewProjectFocus } from "@/lib/new-project";
 import { cn } from "@/lib/utils";
 
+import { BatchSources, isImportable, useBatchProbes } from "./batch-sources";
 import { InstructionsField } from "./instructions-field";
+import { RangePicker } from "./range-picker";
 import { EMPTY_RIGHTS, isRightsDraftValid, RightsConfirmationForm, type RightsDraft } from "./rights-confirmation";
 import { SourceCard, UploadCard } from "./source-card";
 import { describeSourceError, type FriendlyError } from "./source-errors";
@@ -66,10 +78,28 @@ export function NewProjectPanel() {
   const [rights, setRights] = useState<RightsDraft>(EMPTY_RIGHTS);
   const settingsQuery = useSettings();
   const [settingsOverride, setSettingsOverride] = useState<GenerationSettings | null>(null);
-  const settings = settingsOverride ?? settingsQuery.data?.default_generation ?? DEFAULT_GENERATION_SETTINGS;
+  const serverDefaults = settingsQuery.data
+    ? {
+        ...settingsQuery.data.default_generation,
+        // the default brand template (Settings → Brand template) is preselected unless the defaults name one
+        template_id: settingsQuery.data.default_generation.template_id ?? settingsQuery.data.default_template_id,
+      }
+    : DEFAULT_GENERATION_SETTINGS;
+  const settings = settingsOverride ?? serverDefaults;
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const create = useCreateProject({ silent: true });
+
+  // ---- v2: mode (single / multiple URLs), optional source ranges
+  const [mode, setMode] = useState<"single" | "batch">("single");
+  const batch = useBatchProbes();
+  const createBatch = useBatchCreateProjects({ silent: true });
+  const [rangesOn, setRangesOn] = useState(false);
+  const [ranges, setRanges] = useState<TimeRange[]>([]);
+  const resetRanges = () => {
+    setRangesOn(false);
+    setRanges([]);
+  };
 
   // ------------------------------------------------------------------ actions
   const runProbe = (raw: string) => {
@@ -86,6 +116,7 @@ export function NewProjectPanel() {
     setRights(EMPTY_RIGHTS);
     create.reset();
     probeAbort.current?.abort();
+    resetRanges();
     const controller = new AbortController();
     probeAbort.current = controller;
     probe.mutate(
@@ -101,6 +132,7 @@ export function NewProjectPanel() {
     setUrl("");
     setRights(EMPTY_RIGHTS);
     create.reset();
+    resetRanges();
     urlRef.current?.focus();
   };
 
@@ -138,6 +170,7 @@ export function NewProjectPanel() {
     setUploadRejected(null);
     setRights(EMPTY_RIGHTS);
     create.reset();
+    resetRanges();
     void upload.start(file);
   };
 
@@ -148,10 +181,21 @@ export function NewProjectPanel() {
   if (uploadState.status === "done" && uploadReady) source = { type: "upload", upload_id: uploadState.result.id };
   else if (probed && probed.data.rights.download_permitted) source = { type: "url", url: probed.url };
 
+  const sourceDuration =
+    uploadState.status === "done"
+      ? (uploadState.result.media_info?.duration ?? null)
+      : (probed?.data.metadata.duration ?? null);
+  const storyboardRequest: StoryboardRequest | null =
+    rangesOn && source ? (source.type === "url" ? { url: source.url } : { upload_id: source.upload_id }) : null;
+  const storyboard = useStoryboard(storyboardRequest);
+  const rangeDuration = storyboard.data?.duration ?? sourceDuration;
+  const rangesMissing = rangesOn && ranges.length === 0;
+
   const assessment = uploadState.status !== "idle" ? null : (probed?.data.rights ?? null);
   const hasSourceCandidate = uploadState.status !== "idle" || !!probed;
   const rightsOk = isRightsDraftValid(rights, assessment);
-  const canGenerate = !!source && rightsOk && settings.max_duration > settings.min_duration && !create.isPending;
+  const canGenerate =
+    !!source && rightsOk && !rangesMissing && settings.max_duration > settings.min_duration && !create.isPending;
 
   const blocker = !source
     ? probe.isPending
@@ -165,7 +209,9 @@ export function NewProjectPanel() {
       ? "Confirm your rights to the video to continue."
       : !rightsOk
         ? "Complete the rights declaration."
-        : null;
+        : rangesMissing
+          ? "Select at least one range, or turn off “Process only part of the video”."
+          : null;
 
   const generate = () => {
     if (!source || !rights.basis || !canGenerate) return;
@@ -173,10 +219,52 @@ export function NewProjectPanel() {
       {
         source,
         instructions: instructions.trim(),
-        settings,
+        settings: { ...settings, ranges: rangesOn ? ranges : [] },
         rights_confirmation: { confirmed: rights.confirmed, basis: rights.basis, note: rights.note.trim() },
       },
       { onSuccess: (project) => router.push(`/projects/${project.id}`) },
+    );
+  };
+
+  // ------------------------------------------------------------------ batch
+  const batchUrls = batch.items.filter(isImportable).map((i) => i.url);
+  const batchPending = batch.items.some((i) => i.status === "pending" || i.status === "probing");
+  const batchRightsOk = isRightsDraftValid(rights, null);
+  const canGenerateBatch =
+    batchUrls.length > 0 && batchRightsOk && settings.max_duration > settings.min_duration && !createBatch.isPending;
+  const batchBlocker =
+    batch.items.length === 0
+      ? "Paste one or more video URLs."
+      : batchUrls.length === 0
+        ? batchPending
+          ? "Checking the videos…"
+          : "None of the URLs can be imported."
+        : !rights.confirmed || !rights.basis
+          ? "Confirm your rights to these videos to continue."
+          : !batchRightsOk
+            ? "Complete the rights declaration."
+            : null;
+
+  const generateBatch = () => {
+    if (!rights.basis || !canGenerateBatch) return;
+    createBatch.mutate(
+      {
+        urls: batchUrls,
+        instructions: instructions.trim(),
+        settings: { ...settings, ranges: [] },
+        rights_confirmation: { confirmed: rights.confirmed, basis: rights.basis, note: rights.note.trim() },
+      },
+      {
+        onSuccess: (result) => {
+          const n = result.projects.length;
+          if (n) toast.success(`${n} project${n === 1 ? "" : "s"} queued`, { description: "They are processed one after another." });
+          for (const e of result.errors) toast.error(e.error.message, { description: e.url });
+          if (n) {
+            batch.clear();
+            router.push("/queue");
+          }
+        },
+      },
     );
   };
 
@@ -202,6 +290,28 @@ export function NewProjectPanel() {
           </p>
         </div>
 
+        <Tabs value={mode} onValueChange={(v) => setMode(v === "batch" ? "batch" : "single")} className="gap-4">
+          <TabsList className="w-full sm:w-fit">
+            <TabsTrigger value="single" className="flex-1 sm:flex-none">
+              <Link2 aria-hidden />
+              Single video
+            </TabsTrigger>
+            <TabsTrigger value="batch" className="flex-1 sm:flex-none">
+              <Layers aria-hidden />
+              Multiple URLs
+            </TabsTrigger>
+          </TabsList>
+        <TabsContent value="batch" className="space-y-3">
+          <BatchSources
+            items={batch.items}
+            onAdd={batch.add}
+            onRemove={batch.remove}
+            onRetry={batch.retry}
+            onClear={batch.clear}
+            disabled={createBatch.isPending}
+          />
+        </TabsContent>
+        <TabsContent value="single" className="space-y-6">
         {/* ---------------------------------------------------------------- source */}
         <div className="space-y-3">
           <form onSubmit={onSubmitUrl} className="flex flex-col gap-2 sm:flex-row" noValidate>
@@ -259,6 +369,7 @@ export function NewProjectPanel() {
               onClear={() => {
                 upload.reset();
                 setRights(EMPTY_RIGHTS);
+                resetRanges();
               }}
             />
           ) : !probed && !probe.isPending ? (
@@ -273,6 +384,29 @@ export function NewProjectPanel() {
             </>
           ) : null}
         </div>
+
+        {source && rangeDuration ? (
+          <RangeSection
+            on={rangesOn}
+            onToggle={(v) => {
+              setRangesOn(v);
+              if (!v) setRanges([]);
+            }}
+          >
+            <RangePicker
+              duration={rangeDuration}
+              value={ranges}
+              onChange={setRanges}
+              storyboard={storyboard.data}
+              storyboardLoading={storyboard.isFetching}
+              storyboardError={storyboard.isError ? storyboard.error.message : null}
+              onRetryStoryboard={() => void storyboard.refetch()}
+              disabled={create.isPending}
+            />
+          </RangeSection>
+        ) : null}
+        </TabsContent>
+        </Tabs>
 
         {/* ---------------------------------------------------------------- options */}
         <InstructionsField value={instructions} onChange={setInstructions} />
@@ -311,28 +445,83 @@ export function NewProjectPanel() {
           </CollapsibleContent>
         </Collapsible>
 
-        {hasSourceCandidate && (source || uploadState.status === "uploading") ? (
+        {mode === "single" && hasSourceCandidate && (source || uploadState.status === "uploading") ? (
           <RightsConfirmationForm value={rights} onChange={setRights} rights={assessment} disabled={create.isPending} />
         ) : null}
+        {mode === "batch" && batch.items.length > 0 ? (
+          <RightsConfirmationForm value={rights} onChange={setRights} rights={null} disabled={createBatch.isPending} plural />
+        ) : null}
 
-        {create.isError ? <InlineError error={describeSourceError(create.error)} onRetry={generate} /> : null}
+        {mode === "single" && create.isError ? (
+          <InlineError error={describeSourceError(create.error)} onRetry={generate} />
+        ) : null}
+        {mode === "batch" && createBatch.isError ? (
+          <InlineError error={describeSourceError(createBatch.error)} onRetry={generateBatch} />
+        ) : null}
 
         {/* ---------------------------------------------------------------- submit */}
         <div className="flex flex-col-reverse items-stretch gap-3 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground" aria-live="polite">
-            {blocker ?? "Ready. Processing runs locally — you can leave this page while it works."}
+            {(mode === "single" ? blocker : batchBlocker) ??
+              (mode === "single"
+                ? "Ready. Processing runs locally — you can leave this page while it works."
+                : `Ready. ${batchUrls.length} project${batchUrls.length === 1 ? "" : "s"} will be queued and processed one after another.`)}
           </p>
-          <Button
-            size="lg"
-            onClick={generate}
-            disabled={!canGenerate}
-            className={cn("h-10 rounded-xl px-5 text-sm", canGenerate && "glow-primary")}
-          >
-            {create.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Wand2 aria-hidden />}
-            {create.isPending ? "Creating project…" : "Generate clips"}
-          </Button>
+          {mode === "single" ? (
+            <Button
+              size="lg"
+              onClick={generate}
+              disabled={!canGenerate}
+              className={cn("h-10 rounded-xl px-5 text-sm", canGenerate && "glow-primary")}
+            >
+              {create.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Wand2 aria-hidden />}
+              {create.isPending ? "Creating project…" : "Generate clips"}
+            </Button>
+          ) : (
+            <Button
+              size="lg"
+              onClick={generateBatch}
+              disabled={!canGenerateBatch}
+              className={cn("h-10 rounded-xl px-5 text-sm", canGenerateBatch && "glow-primary")}
+            >
+              {createBatch.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Wand2 aria-hidden />}
+              {createBatch.isPending
+                ? "Creating projects…"
+                : batchUrls.length
+                  ? `Generate ${batchUrls.length} project${batchUrls.length === 1 ? "" : "s"}`
+                  : "Generate projects"}
+            </Button>
+          )}
         </div>
       </div>
     </section>
+  );
+}
+
+/** "Process only part of the video" switch (off by default) wrapping the RangePicker. */
+function RangeSection({
+  on,
+  onToggle,
+  children,
+}: {
+  on: boolean;
+  onToggle: (v: boolean) => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className={cn("rounded-xl border transition-colors duration-200", on ? "border-primary/30 bg-primary/[0.03]" : "border-border")}>
+      <div className="flex items-center gap-3 px-4 py-3">
+        <Scissors className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
+          <span className="block text-[13px] font-medium">Process only part of the video</span>
+          <span className="block text-xs text-muted-foreground">
+            Pick one or more ranges; only those parts are downloaded and analyzed.
+          </span>
+        </label>
+        <Switch id={id} checked={on} onCheckedChange={onToggle} />
+      </div>
+      {on ? <div className="border-t border-border px-4 py-4">{children}</div> : null}
+    </div>
   );
 }

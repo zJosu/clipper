@@ -12,8 +12,11 @@
  *   ['clip', id]                   ClipRead
  *   ['jobs', params]               JobRead[] lists
  *   ['job', id]                    JobRead
+ *   ['storyboard', request]        Storyboard (v2)
+ *   ['templates']                  BrandTemplateRead[] (v2)   ['template', id] BrandTemplateRead
+ *   ['assets']                     AssetRead[] (v2)
  */
-import type { ClipSort, JobListParams, LibraryClipParams, ProjectListParams } from "./types";
+import type { ClipSort, JobListParams, LibraryClipParams, ProjectListParams, StoryboardRequest } from "./types";
 
 export type ArtifactKind = "transcript" | "scenes" | "waveform";
 
@@ -42,4 +45,11 @@ export const queryKeys = {
   jobsAll: () => ["jobs"] as const,
   jobs: (params: JobListParams = {}) => ["jobs", params] as const,
   job: (id: string) => ["job", id] as const,
+
+  // v2
+  storyboard: (req: StoryboardRequest) =>
+    ["storyboard", req.url ?? null, req.upload_id ?? null, req.count ?? 60] as const,
+  templates: () => ["templates"] as const,
+  template: (id: string) => ["template", id] as const,
+  assets: () => ["assets"] as const,
 } as const;

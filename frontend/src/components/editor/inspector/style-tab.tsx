@@ -10,6 +10,7 @@ import type { FontInfo, HighlightMode, SubtitlePresetId, SubtitleStyle } from "@
 import { outputSize } from "@/lib/geometry";
 import {
   familyWeights,
+  fontFaceFamily,
   libassEmScale,
   resolveFontFace,
   SAFE_BOTTOM,
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { useDraft, useEditor } from "../editor-context";
 import { useEditorActions } from "../use-editor-actions";
 import { ColorField, FieldLabel, Section, SliderField, SwitchRow } from "./fields";
+import { TemplateSection } from "./template-section";
 
 const WEIGHT_NAMES: Record<number, string> = {
   100: "Thin",
@@ -91,6 +93,7 @@ export function StyleTab() {
 
   return (
     <div>
+      <TemplateSection />
       <Section
         title="Presets"
         description={custom ? `Customised from ${SUBTITLE_PRESET_LABELS[style.preset]}.` : "Start from a look, then fine-tune it."}
@@ -141,7 +144,7 @@ export function StyleTab() {
               <SelectContent>
                 {families.map((f) => (
                   <SelectItem key={f} value={f}>
-                    <span style={{ fontFamily: `"ClipStudio ${f}"`, fontWeight: resolveFontFace(f, 700, fonts).weight }}>{f}</span>
+                    <span style={{ fontFamily: `"${fontFaceFamily(f)}"`, fontWeight: resolveFontFace(f, 700, fonts).weight }}>{f}</span>
                   </SelectItem>
                 ))}
               </SelectContent>

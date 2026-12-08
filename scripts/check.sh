@@ -15,7 +15,7 @@ else
   (cd "$ROOT/backend" && uv run pytest -q)
 fi
 echo "== Frontend: typecheck, lint, tests"
-(cd "$ROOT/frontend" && npx tsc --noEmit && npm run lint && npm test --silent)
+(cd "$ROOT/frontend" && npm run typecheck && npm run lint && npm test --silent)
 echo "== Frontend: production build"
 # the stamp is dropped so scripts/start.sh rebuilds for its own backend URL next time
 (cd "$ROOT/frontend" && npm run build && rm -f .next/.clipper_api_url)

@@ -151,6 +151,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/storyboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Source Storyboard
+         * @description Thumbnails along the ORIGINAL timeline (``frames[].t``) + chapters, to pick parts of a video.
+         *
+         *     URLs: the platform's storyboard sprite sheets (YouTube) — nothing is downloaded from the video itself; sources
+         *     without storyboards return ``frames: []`` and only chapters. Uploads: frames grabbed with FFmpeg.
+         *     Results are cached per media.
+         */
+        post: operations["source_storyboard_api_sources_storyboard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/uploads": {
         parameters: {
             query?: never;
@@ -726,6 +750,278 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Templates
+         * @description All brand templates (oldest first). ``is_default`` marks the default one (at most one).
+         */
+        get: operations["list_templates_api_templates_get"];
+        put?: never;
+        /**
+         * Create Template
+         * @description Create a template. Watermark must reference an uploaded image asset; intro/outro an image or video
+         *     asset (422 otherwise). ``is_default: true`` makes it the only default template.
+         */
+        post: operations["create_template_api_templates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/templates/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Template
+         * @description Apply a template to clips: subtitle style, hook overlay style (creating one from the clip title when the
+         *     clip has no hook), reframe method, transition on every cut and AI zooms (when ``auto_zoom`` and the clip has
+         *     no user zooms). Previews become stale; render them with ``POST /clips/{id}/preview``.
+         */
+        post: operations["apply_template_api_templates_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Template
+         * @description One template.
+         */
+        get: operations["read_template_api_templates__template_id__get"];
+        /**
+         * Update Template
+         * @description Replace a template (clips that use it are not re-applied automatically).
+         */
+        put: operations["update_template_api_templates__template_id__put"];
+        post?: never;
+        /**
+         * Delete Template
+         * @description Delete a template. References from clips, project settings and app settings are cleared.
+         */
+        delete: operations["delete_template_api_templates__template_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Assets
+         * @description Uploaded brand assets, newest first.
+         */
+        get: operations["list_assets_api_assets_get"];
+        /**
+         * Upload Asset
+         * @description Stream a brand asset to ``data/assets/<id>/`` (raw body). Images: PNG/JPG/WebP (≤ 25 MB; SVG only when
+         *     FFmpeg has librsvg, rasterized to PNG); videos: MP4/MOV/WebM (≤ 500 MB). Validated with ffprobe: invalid
+         *     files are deleted and rejected (400 ``invalid_media``, 422 for unsupported types / too large).
+         */
+        put: operations["upload_asset_api_assets_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{asset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Asset
+         * @description Delete an asset and its file (409 ``conflict`` while a template uses it as watermark / intro / outro).
+         */
+        delete: operations["delete_asset_api_assets__asset_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/assets/{asset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Asset File
+         * @description The asset file (image or video).
+         */
+        get: operations["asset_file_api_media_assets__asset_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/clips/{clip_id}/publish-texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clip Publish Texts
+         * @description Generate YouTube / TikTok / Instagram texts for one clip with the local LLM and save them in
+         *     ``clip.publish`` (replacing previous texts, also edited ones: this is an explicit request). The YouTube
+         *     description always carries the credit line unless the rights basis is ``own_content``.
+         */
+        post: operations["clip_publish_texts_api_clips__clip_id__publish_texts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/publish-texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Project Publish Texts
+         * @description Enqueue a ``publish_texts`` job for every clip of the project (except rejected ones). Clips whose texts
+         *     were edited by the user are skipped. Returns the active job of the project if one is already queued.
+         */
+        post: operations["project_publish_texts_api_projects__project_id__publish_texts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/clips/{clip_id}/suggest-hook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Hook
+         * @description A hook text (≤ 8 words, clip language, optional ``*accent*``) and up to 3 alternatives from the local LLM.
+         *     Nothing is saved.
+         */
+        post: operations["suggest_hook_api_clips__clip_id__suggest_hook_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/clips/{clip_id}/suggest-zooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Zooms
+         * @description Up to 3 punch-in zooms (``origin: "ai"``, output time) at the clip's moments of emphasis (loudness peaks,
+         *     exclamations, numbers, strong words, hook line), centered on the visual point of interest. Not saved;
+         *     ``[]`` when the signals show no emphasis.
+         */
+        post: operations["suggest_zooms_api_clips__clip_id__suggest_zooms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Projects Batch
+         * @description Create one project per URL (duplicates once) and enqueue their pipelines.
+         *
+         *     URLs are probed concurrently (≤ 3); the shared rights confirmation is validated for every URL, and a URL that
+         *     cannot be imported (invalid, private, unavailable, basis not acceptable for its license…) is reported in
+         *     ``errors`` while the others proceed. 403 ``rights_not_confirmed`` when the declaration is not confirmed;
+         *     422 when ``settings.ranges`` is not empty (ranges are per video, not allowed in a batch).
+         */
+        post: operations["create_projects_batch_api_projects_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/storyboards/{key}/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Storyboard Frame
+         * @description A storyboard thumbnail (JPEG) produced by ``POST /api/sources/storyboard``.
+         */
+        get: operations["storyboard_frame_api_media_storyboards__key___file__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -765,11 +1061,38 @@ export interface components {
             /** Default Template Id */
             default_template_id?: string | null;
         };
+        /** ApplyTemplateRequest */
+        ApplyTemplateRequest: {
+            /** Template Id */
+            template_id: string;
+            /** Clip Ids */
+            clip_ids: string[];
+        };
         /**
          * AspectRatio
          * @enum {string}
          */
         AspectRatio: "9:16" | "1:1" | "4:5" | "16:9";
+        /** AssetRead */
+        AssetRead: {
+            /** Id */
+            id: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "image" | "video";
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Duration */
+            duration?: number | null;
+            /** Url */
+            url: string;
+        };
         /** Attribution */
         Attribution: {
             /** Title */
@@ -788,6 +1111,79 @@ export interface components {
             /** Clip Ids */
             clip_ids: string[];
             settings?: components["schemas"]["ExportSettings"] | null;
+        };
+        /** BatchItemError */
+        BatchItemError: {
+            /** Url */
+            url: string;
+            error: components["schemas"]["ErrorInfo"];
+        };
+        /** BatchProjectCreate */
+        BatchProjectCreate: {
+            /** Urls */
+            urls: string[];
+            /**
+             * Instructions
+             * @default
+             */
+            instructions?: string;
+            settings?: components["schemas"]["GenerationSettings"];
+            rights_confirmation: components["schemas"]["RightsConfirmation"];
+        };
+        /** BatchProjectResult */
+        BatchProjectResult: {
+            /** Projects */
+            projects: components["schemas"]["ProjectRead"][];
+            /** Errors */
+            errors: components["schemas"]["BatchItemError"][];
+        };
+        /** BrandTemplateRead */
+        BrandTemplateRead: {
+            /** Name */
+            name: string;
+            subtitle_style?: components["schemas"]["SubtitleStyle"];
+            hook_style?: components["schemas"]["OverlayStyle"];
+            /**
+             * Hook Animation
+             * @default pop
+             * @enum {string}
+             */
+            hook_animation?: "none" | "pop" | "fade" | "slide_up" | "typewriter";
+            /**
+             * Hook Duration
+             * @default 3
+             */
+            hook_duration?: number;
+            reframe_method?: components["schemas"]["ReframeMethod"] | null;
+            default_transition?: components["schemas"]["Transition"];
+            /**
+             * Auto Zoom
+             * @default true
+             */
+            auto_zoom?: boolean;
+            watermark?: components["schemas"]["Watermark"] | null;
+            intro?: components["schemas"]["Bumper"] | null;
+            outro?: components["schemas"]["Bumper"] | null;
+            /** Id */
+            id: string;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default?: boolean;
+        };
+        /**
+         * Bumper
+         * @description Intro/outro: an uploaded video or image (image is shown for ``duration`` seconds).
+         */
+        Bumper: {
+            /** Asset Id */
+            asset_id: string;
+            /**
+             * Duration
+             * @default 2
+             */
+            duration?: number;
         };
         /** Capabilities */
         Capabilities: {
@@ -819,6 +1215,15 @@ export interface components {
             data_dir: string;
             /** Warnings */
             warnings?: string[];
+        };
+        /** Chapter */
+        Chapter: {
+            /** Title */
+            title: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
         };
         /**
          * ClipCreate
@@ -1191,7 +1596,7 @@ export interface components {
          * JobKind
          * @enum {string}
          */
-        JobKind: "pipeline" | "reanalyze" | "preview" | "export";
+        JobKind: "pipeline" | "reanalyze" | "preview" | "export" | "publish_texts";
         /** JobRead */
         JobRead: {
             /** Id */
@@ -1543,6 +1948,16 @@ export interface components {
              */
             edited?: boolean;
         };
+        /** PublishTextsRequest */
+        PublishTextsRequest: {
+            /** Language */
+            language?: string | null;
+            /**
+             * Extra Instructions
+             * @default
+             */
+            extra_instructions?: string;
+        };
         /** ReanalyzeRequest */
         ReanalyzeRequest: {
             /** Instructions */
@@ -1800,6 +2215,34 @@ export interface components {
          * @enum {string}
          */
         StageStatus: "pending" | "running" | "done" | "skipped" | "failed" | "cancelled";
+        /** Storyboard */
+        Storyboard: {
+            /** Duration */
+            duration: number;
+            /** Frames */
+            frames?: components["schemas"]["StoryboardFrame"][];
+            /** Chapters */
+            chapters?: components["schemas"]["Chapter"][];
+        };
+        /** StoryboardFrame */
+        StoryboardFrame: {
+            /** T */
+            t: number;
+            /** Url */
+            url: string;
+        };
+        /** StoryboardRequest */
+        StoryboardRequest: {
+            /** Url */
+            url?: string | null;
+            /** Upload Id */
+            upload_id?: string | null;
+            /**
+             * Count
+             * @default 60
+             */
+            count?: number;
+        };
         /** SubtitleCue */
         SubtitleCue: {
             /** Id */
@@ -1922,6 +2365,46 @@ export interface components {
             end: number;
             /** Text */
             text: string;
+        };
+        /** SuggestHookResponse */
+        SuggestHookResponse: {
+            /** Text */
+            text: string;
+            /** Alternatives */
+            alternatives: string[];
+        };
+        /** TemplateWrite */
+        TemplateWrite: {
+            /** Name */
+            name: string;
+            subtitle_style?: components["schemas"]["SubtitleStyle"];
+            hook_style?: components["schemas"]["OverlayStyle"];
+            /**
+             * Hook Animation
+             * @default pop
+             * @enum {string}
+             */
+            hook_animation?: "none" | "pop" | "fade" | "slide_up" | "typewriter";
+            /**
+             * Hook Duration
+             * @default 3
+             */
+            hook_duration?: number;
+            reframe_method?: components["schemas"]["ReframeMethod"] | null;
+            default_transition?: components["schemas"]["Transition"];
+            /**
+             * Auto Zoom
+             * @default true
+             */
+            auto_zoom?: boolean;
+            watermark?: components["schemas"]["Watermark"] | null;
+            intro?: components["schemas"]["Bumper"] | null;
+            outro?: components["schemas"]["Bumper"] | null;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default?: boolean;
         };
         /**
          * TextOverlay
@@ -2053,6 +2536,32 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** Watermark */
+        Watermark: {
+            /** Asset Id */
+            asset_id: string;
+            /**
+             * Position
+             * @default top_right
+             * @enum {string}
+             */
+            position?: "top_left" | "top_right" | "bottom_left" | "bottom_right" | "center";
+            /**
+             * Scale
+             * @default 0.18
+             */
+            scale?: number;
+            /**
+             * Opacity
+             * @default 0.85
+             */
+            opacity?: number;
+            /**
+             * Margin
+             * @default 0.04
+             */
+            margin?: number;
         };
         /** Waveform */
         Waveform: {
@@ -2310,6 +2819,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProbeResponse"];
+                };
+            };
+            /** @description Invalid input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not authorized (rights not confirmed / private / DRM) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    source_storyboard_api_sources_storyboard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoryboardRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Storyboard"];
                 };
             };
             /** @description Invalid input */
@@ -3840,6 +4409,690 @@ export interface operations {
                 };
                 content: {
                     "font/ttf": unknown;
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_templates_api_templates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrandTemplateRead"][];
+                };
+            };
+        };
+    };
+    create_template_api_templates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrandTemplateRead"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    apply_template_api_templates_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClipRead"][];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict (state does not allow this action) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_template_api_templates__template_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrandTemplateRead"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_template_api_templates__template_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrandTemplateRead"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_template_api_templates__template_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_assets_api_assets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetRead"][];
+                };
+            };
+        };
+    };
+    upload_asset_api_assets_put: {
+        parameters: {
+            query: {
+                /** @description Original file name (type by extension) */
+                filename: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetRead"];
+                };
+            };
+            /** @description Invalid input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient disk space */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_asset_api_assets__asset_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict (state does not allow this action) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    asset_file_api_media_assets__asset_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asset file (videos support HTTP Range) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "video/mp4": unknown;
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clip_publish_texts_api_clips__clip_id__publish_texts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishTextsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClipRead"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict (state does not allow this action) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Dependency unavailable (LLM, FFmpeg…) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    project_publish_texts_api_projects__project_id__publish_texts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishTextsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobRead"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict (state does not allow this action) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_hook_api_clips__clip_id__suggest_hook_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestHookResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict (state does not allow this action) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Dependency unavailable (LLM, FFmpeg…) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    suggest_zooms_api_clips__clip_id__suggest_zooms_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoomEvent"][];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_projects_batch_api_projects_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchProjectCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchProjectResult"];
+                };
+            };
+            /** @description Not authorized (rights not confirmed / private / DRM) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storyboard_frame_api_media_storyboards__key___file__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
                 };
             };
             /** @description Not found */

@@ -25,7 +25,7 @@ function describe(code: string, message: string): { title: string; description: 
   if (code === "network_error") {
     return {
       title: "Backend not reachable",
-      description: `ClipStudio can't reach the local backend at ${API_BASE_URL}. Make sure it is running, then retry.`,
+      description: `Clipper can't reach the local backend at ${API_BASE_URL}. Make sure it is running, then retry.`,
       Icon: ServerCrash,
     };
   }

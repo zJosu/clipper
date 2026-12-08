@@ -23,6 +23,7 @@ from app.schemas.analysis import (
     VisualSignals,
     Waveform,
 )
+from app.schemas.composition import SourceRangeMap
 from app.schemas.media import MediaInfo, RightsAssessment, SourceMetadata
 from app.schemas.settings import GenerationSettings
 
@@ -44,6 +45,8 @@ class PipelineContext:
     rights: RightsAssessment | None = None
     media_path: Path | None = None
     media_info: MediaInfo | None = None
+    # v2: work → original time map when only some ranges of the source were imported ([] = whole video)
+    source_ranges: list[SourceRangeMap] = field(default_factory=list)
     audio_path: Path | None = None
     audio_signals: AudioSignals | None = None
     waveform: Waveform | None = None

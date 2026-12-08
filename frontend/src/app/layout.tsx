@@ -21,8 +21,8 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "ClipStudio AI",
-    template: "%s · ClipStudio AI",
+    default: "Clipper",
+    template: "%s · Clipper",
   },
   description: "Turn long horizontal videos into vertical short clips — locally, on your Mac.",
 };

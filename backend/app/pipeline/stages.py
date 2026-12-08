@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import shutil
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -38,8 +39,11 @@ from app.schemas.analysis import (
     Waveform,
 )
 from app.schemas.common import ClipOrigin, ClipStatus
-from app.schemas.editing import ExportSettings
+from app.schemas.composition import SourceRangeMap, TimeRange
+from app.schemas.editing import ExportSettings, SubtitleTrack
 from app.schemas.media import MediaInfo, RightsAssessment, RightsConfirmation, SourceMetadata
+from app.schemas.settings import GenerationSettings
+from app.services import source_ranges as ranges_svc
 from app.services.clips import (
     AUDIO_WAV_NAME,
     VISUAL_SAMPLE_RATE,
@@ -158,6 +162,22 @@ def _reraise_if_cancel(exc: BaseException, token: CancelToken) -> None:
         raise exc
 
 
+def wanted_ranges(settings: GenerationSettings, duration: float | None) -> list[TimeRange]:
+    """Normalised source ranges of the project settings (``[]`` = import the whole video)."""
+    if not settings.ranges:
+        return []
+    return ranges_svc.normalize_ranges(settings.ranges, duration)
+
+
+_RANGE_KEY_RE = re.compile(r"^(?P<base>.+)-r[0-9a-f]{12}$")
+
+
+def base_media_key(media_key: str) -> str:
+    """Media key of the whole video for a ranged key (``<base>-r<hash>`` → ``<base>``)."""
+    m = _RANGE_KEY_RE.match(media_key)
+    return m.group("base") if m else media_key
+
+
 # =========================================================================== 1. metadata
 class MetadataStage(Stage):
     key = "metadata"
@@ -199,10 +219,13 @@ class MetadataStage(Stage):
         rights_svc.validate_confirmation(rights, conf)  # RIGHTS_NOT_CONFIRMED / DOWNLOAD_NOT_AUTHORIZED
 
         if not media_key:
+            base: str
             if ctx.source_url:
-                media_key = metadata_svc.media_key_for_url(meta)
+                base = metadata_svc.media_key_for_url(meta)
             else:
-                media_key = await asyncio.to_thread(metadata_svc.media_key_for_file, self._upload_path(ctx))
+                base = await asyncio.to_thread(metadata_svc.media_key_for_file, self._upload_path(ctx))
+            # v2: a partial import is another working media → its own cache identity
+            media_key = ranges_svc.range_media_key(base, wanted_ranges(ctx.settings, meta.duration))
         attribution = rights_svc.build_attribution(meta, rights, conf.basis, conf.note)
         ctx.metadata, ctx.rights, ctx.media_key = meta, rights, media_key
 
@@ -237,8 +260,27 @@ class ImportStage(Stage):
         info = _parse(MediaInfo, project.media_info)
         if info is None or not project.media_path or not Path(project.media_path).is_file():
             return False
-        ctx.media_path, ctx.media_info = Path(project.media_path), info
+        maps = [m for m in (_parse(SourceRangeMap, r) for r in project.source_ranges or []) if m is not None]
+        if not maps and self._ranges(ctx, project):
+            return False  # ranges requested but the stored media is not a ranged import
+        ctx.media_path, ctx.media_info, ctx.source_ranges = Path(project.media_path), info, maps
         return True
+
+    @staticmethod
+    def _source_duration(ctx: PipelineContext, project: Project | None = None) -> float | None:
+        if ctx.metadata is not None and ctx.metadata.duration:
+            return ctx.metadata.duration
+        project = project or load_project(ctx.project_id)
+        meta = _parse(SourceMetadata, project.source_metadata)
+        return meta.duration if meta is not None and meta.duration else project.duration
+
+    def _ranges(self, ctx: PipelineContext, project: Project | None = None) -> list[TimeRange]:
+        if not ctx.settings.ranges:
+            return []
+        try:
+            return wanted_ranges(ctx.settings, self._source_duration(ctx, project))
+        except AppError:
+            return list(ctx.settings.ranges)
 
     async def run(self, ctx: PipelineContext) -> None:
         if await self.load_cached(ctx):
@@ -247,39 +289,80 @@ class ImportStage(Stage):
             return
         metadata_svc, importer = svc("metadata"), svc("importer")
         dest = media_dir(ctx.project_id)
+        ranges = wanted_ranges(ctx.settings, self._source_duration(ctx))
+        maps: list[SourceRangeMap] = []
+        if ranges:
+            path, maps = await self._import_ranges(ctx, ranges, dest)
+        else:
+            donor = self._donor(ctx)
+            if donor is not None:
+                ctx.progress(0.0, "Reusing the video imported by another project")
+                path = await asyncio.to_thread(importer.import_local, donor[0], dest, ctx.token, ctx.progress)
+            elif ctx.source_url:
+                if ctx.metadata is None:
+                    raise AppError(ErrorCode.INTERNAL, "Metadata missing before import")
+                path = await asyncio.to_thread(
+                    importer.import_url, ctx.source_url, ctx.metadata, dest, ctx.token, ctx.progress
+                )
+            else:
+                src = MetadataStage._upload_path(ctx)
+                path = await asyncio.to_thread(importer.import_local, src, dest, ctx.token, ctx.progress)
+        info: MediaInfo = await asyncio.to_thread(metadata_svc.probe_media, Path(path), ctx.token)
+        ctx.media_path, ctx.media_info, ctx.source_ranges = Path(path), info, maps
+        update_project(ctx.project_id, media_path=str(path), media_info=info.model_dump(mode="json"),
+                       duration=info.duration, source_ranges=[m.model_dump(mode="json") for m in maps])
+        await self._thumbnail(ctx)
+        ctx.progress(1.0, "Video imported" if not maps else f"{len(maps)} selected parts imported")
+
+    async def _import_ranges(self, ctx: PipelineContext, ranges: list[TimeRange],
+                             dest: Path) -> tuple[Path, list[SourceRangeMap]]:
+        """Partial import (§16.7): reuse a previous identical import, another project's identical import, cut the
+        ranges from a whole-video import of another project, or download / cut only the selected parts."""
+        importer = svc("importer")
+        saved = importer.saved_range_maps(dest, ranges, self._source_duration(ctx))
+        if saved:
+            ctx.progress(1.0, "Selected parts already imported")
+            return dest / "source.mp4", list(saved)
         donor = self._donor(ctx)
-        if donor is not None:
-            ctx.progress(0.0, "Reusing the video imported by another project")
-            path: Path = await asyncio.to_thread(importer.import_local, donor, dest, ctx.token, ctx.progress)
+        if donor is not None and donor[1]:
+            ctx.progress(0.0, "Reusing the parts imported by another project")
+            path = await asyncio.to_thread(importer.import_local, donor[0], dest, ctx.token, ctx.progress)
+            return Path(path), donor[1]
+        whole = self._donor(ctx, base_media_key(ctx.media_key)) if ctx.media_key else None
+        if whole is not None and not whole[1]:
+            ctx.progress(0.0, "Cutting the selected parts from the video imported by another project")
+            path, maps = await asyncio.to_thread(importer.import_local_ranges, whole[0], ranges, dest, ctx.token,
+                                                 ctx.progress)
         elif ctx.source_url:
             if ctx.metadata is None:
                 raise AppError(ErrorCode.INTERNAL, "Metadata missing before import")
-            path = await asyncio.to_thread(
-                importer.import_url, ctx.source_url, ctx.metadata, dest, ctx.token, ctx.progress
-            )
+            path, maps = await asyncio.to_thread(importer.import_url_ranges, ctx.source_url, ctx.metadata, ranges,
+                                                 dest, ctx.token, ctx.progress)
         else:
             src = MetadataStage._upload_path(ctx)
-            path = await asyncio.to_thread(importer.import_local, src, dest, ctx.token, ctx.progress)
-        info: MediaInfo = await asyncio.to_thread(metadata_svc.probe_media, Path(path), ctx.token)
-        ctx.media_path, ctx.media_info = Path(path), info
-        update_project(ctx.project_id, media_path=str(path), media_info=info.model_dump(mode="json"),
-                       duration=info.duration)
-        await self._thumbnail(ctx)
-        ctx.progress(1.0, "Video imported")
+            path, maps = await asyncio.to_thread(importer.import_local_ranges, src, ranges, dest, ctx.token,
+                                                 ctx.progress)
+        return Path(path), list(maps)
 
-    def _donor(self, ctx: PipelineContext) -> Path | None:
-        if not ctx.media_key:
+    def _donor(self, ctx: PipelineContext, media_key: str | None = None
+               ) -> tuple[Path, list[SourceRangeMap]] | None:
+        """Imported file (+ its range map) of another project with the same media key."""
+        key = media_key or ctx.media_key
+        if not key:
             return None
         with session_scope() as s:
             others = s.exec(
                 select(Project)
-                .where(Project.media_key == ctx.media_key)
+                .where(Project.media_key == key)
                 .where(Project.id != ctx.project_id)
                 .where(col(Project.media_path).is_not(None))
             ).all()
         for other in others:
             if other.media_path and Path(other.media_path).is_file():
-                return Path(other.media_path)
+                maps = [m for m in (_parse(SourceRangeMap, r) for r in other.source_ranges or []) if m is not None]
+                if key != base_media_key(key) and not maps:
+                    continue  # a ranged key without its map is unusable
+                return Path(other.media_path), maps
         return None
 
     async def _thumbnail(self, ctx: PipelineContext) -> None:
@@ -445,7 +528,7 @@ class ScenesStage(Stage):
         visual = ctx.cache.load("visual", VisualSignals, visual_params())
         if scenes is None or visual is None:
             return False
-        ctx.scenes, ctx.visual = scenes, visual
+        ctx.scenes, ctx.visual = self._with_boundaries(ctx, scenes), visual
         model = config().vision_model
         if model:
             budget = vision_frame_budget(ctx.media_info.duration, ctx.transcript)
@@ -472,9 +555,15 @@ class ScenesStage(Stage):
                 with contextlib.suppress(BaseException):
                     await preload
         assert ctx.scenes is not None and ctx.visual is not None
+        ctx.scenes = self._with_boundaries(ctx, ctx.scenes)
         ctx.progress(split, "Scenes ready")
         await self._vision(ctx, split)
         ctx.progress(1.0, f"{len(ctx.scenes.scenes)} scenes")
+
+    @staticmethod
+    def _with_boundaries(ctx: PipelineContext, scenes: SceneList) -> SceneList:
+        """Joins between imported source ranges are hard cuts (§16.7), whatever the detector saw."""
+        return ranges_svc.split_scenes_at(scenes, ranges_svc.boundary_work_times(ctx.source_ranges))
 
     @staticmethod
     async def _preload_vision(ctx: PipelineContext) -> None:
@@ -632,11 +721,76 @@ class AnalyzeStage(Stage):
 
 
 # =========================================================================== 7. select
+_CLOCK_RE = re.compile(r"(?<![\d:.])(\d{1,2}(?::\d{2}){1,2})(?![\d:])")
+MIN_FITTED_CLIP_S = 5.0  # a proposal cut at a range boundary must keep at least this much (and 60 % of min)
+
+
+def _parse_clock(text: str) -> float:
+    total = 0.0
+    for part in text.split(":"):
+        total = total * 60 + int(part)
+    return total
+
+
+def _fmt_clock(t: float) -> str:
+    total = int(t + 0.5)
+    h, rem = divmod(total, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+
+
+def to_original_clock_text(text: str, maps: list[SourceRangeMap]) -> str:
+    """Rewrite ``mm:ss`` timestamps (work time) written in a signal clip's title/description as original time."""
+    if not maps:
+        return text
+    return _CLOCK_RE.sub(lambda m: _fmt_clock(ranges_svc.work_to_orig(_parse_clock(m.group(1)), maps)), text)
+
+
+def fit_to_pieces(proposals: list[Any], maps: list[SourceRangeMap], min_duration: float) -> list[Any]:
+    """Proposals never cross a join between imported source ranges (§16.7): one that does is shrunk to the piece
+    it overlaps most, and dropped when too little remains."""
+    if len(maps) < 2:
+        return list(proposals)
+    keep_min = max(MIN_FITTED_CLIP_S, 0.6 * min_duration)
+    out: list[Any] = []
+    for p in proposals:
+        if not ranges_svc.crosses_boundary(p.start, p.end, maps):
+            out.append(p)
+            continue
+        best = max(ranges_svc.piece_bounds(maps), key=lambda b: min(p.end, b[1]) - max(p.start, b[0]))
+        a, b = max(p.start, best[0]), min(p.end, best[1])
+        if b - a >= keep_min:
+            out.append(p.model_copy(update={"start": round(a, 3), "end": round(b, 3)}))
+        else:
+            log.info("proposal dropped at a range boundary", extra=log_ctx(start=p.start, end=p.end))
+    for rank, p in enumerate(out, start=1):
+        if p.rank != rank:
+            out[rank - 1] = p.model_copy(update={"rank": rank})
+    return out
+
+
+def _hook_line(analysis: AnalysisResult | None, start: float, end: float) -> str | None:
+    """``hook_line`` of the analysis candidate that best overlaps the clip (IoU > 0.3)."""
+    best: tuple[float, str] | None = None
+    for c in analysis.candidates if analysis else []:
+        if not c.hook_line:
+            continue
+        inter = min(end, c.end) - max(start, c.start)
+        union = max(end, c.end) - min(start, c.start)
+        iou = inter / union if union > 0 else 0.0
+        if iou > 0.3 and (best is None or iou > best[0]):
+            best = (iou, c.hook_line)
+    return best[1] if best else None
+
+
 class SelectStage(Stage):
     key = "select"
     label = "Selecting clips"
 
     async def run(self, ctx: PipelineContext) -> None:
+        from app.services import autoedit, templates
+        from app.services.clips import build_clip_track, segments_duration, set_clip_segments
+
         if ctx.analysis is None:
             raise AppError(ErrorCode.INTERNAL, "Analysis missing before clip selection", recoverable=True)
         _, info = _require_media(ctx)
@@ -646,43 +800,46 @@ class SelectStage(Stage):
             visual=ctx.visual, audio=ctx.audio_signals, duration=info.duration, settings=settings,
             instructions=ctx.instructions, source_height=info.height,
         )
+        proposals = fit_to_pieces(list(proposals), ctx.source_ranges, settings.min_duration)
+        if ctx.source_ranges:  # titles/descriptions of signal clips quote times: show original ones
+            proposals = [p if p.origin != ClipOrigin.SIGNALS else p.model_copy(update={
+                "title": to_original_clock_text(p.title, ctx.source_ranges),
+                "description": to_original_clock_text(p.description, ctx.source_ranges)}) for p in proposals]
         ctx.proposals = list(proposals)
-        ctx.progress(0.1, f"{len(proposals)} clips selected")
+        ctx.progress(0.05, f"{len(proposals)} clips selected")
 
         project = load_project(ctx.project_id)
         attribution_text = str((project.attribution or {}).get("text") or "")
         replace_existing = bool(ctx.options.get("replace_existing", True))
+        template = self._template(settings)
+        hooks = await self._hooks(ctx, proposals) if settings.auto_hook and proposals else {}
+        ctx.progress(0.1, f"{len(proposals)} clips selected")
 
         reframing, subtitles = svc("reframing"), svc("subtitles")
         transcript = ctx.transcript if ctx.transcript is not None and ctx.transcript.has_speech else None
+        words = [w for seg in transcript.segments for w in seg.words] if transcript else []
+        signals = templates.ProjectSignals(info=info, transcript=transcript, audio=ctx.audio_signals,
+                                           visual=ctx.visual, cache_root=ctx.cache.root)
         target_lang = settings.subtitle_language
         translate_ok = True
         new_clips: list[Clip] = []
         n = max(1, len(proposals))
         for i, p in enumerate(proposals):
             ctx.token.raise_if_cancelled()
-            plan = await asyncio.to_thread(
-                reframing.plan_reframe, settings.reframe_method, p.start, p.end, ctx.visual,
-                info.width, info.height, settings.aspect_ratio,
-            )
-            track = subtitles.build_track(transcript, p.start, p.end, settings.subtitle_style,
-                                          transcript.language) if transcript else None
-            if translate_ok and needs_translation(track, target_lang):
-                if ctx.options.get("skip_llm"):
-                    translate_ok = False
-                    _warn(ctx, "Subtitle translation skipped: continuing without the LLM")
-                else:
-                    try:
-                        async with ml_lock():
-                            track = await subtitles.translate_track(track, target_lang, llm_client(),
-                                                                    config().llm_model, ctx.token)
-                    except Exception as exc:
-                        _reraise_if_cancel(exc, ctx.token)
-                        translate_ok = False
-                        _warn(ctx, f"Subtitle translation failed, keeping the original language: {exc}")
+            segments = self._segments(ctx, p.start, p.end)
+            if len(segments) == 1:
+                plan = await asyncio.to_thread(
+                    reframing.plan_reframe, settings.reframe_method, p.start, p.end, ctx.visual,
+                    info.width, info.height, settings.aspect_ratio,
+                )
+            else:
+                plan = await asyncio.to_thread(templates.replan_reframe, settings.reframe_method, segments,
+                                               ctx.visual, info, settings.aspect_ratio, 1.0)
+            track = build_clip_track(transcript, segments, settings.subtitle_style) if transcript else None
             export_settings = ExportSettings(
                 aspect_ratio=settings.aspect_ratio, resolution=settings.resolution,
-                remove_silences=settings.remove_silences,
+                # silence removal is done here, as visible segments (§16.6), never again at render time
+                remove_silences=False,
             )
             clip = Clip(
                 project_id=ctx.project_id,
@@ -705,6 +862,35 @@ class SelectStage(Stage):
                 export_settings=export_settings.model_dump(mode="json"),
                 attribution_text=attribution_text,
             )
+            set_clip_segments(clip, segments)
+            total = segments_duration(segments)
+            hook_text = hooks.get(str(i))
+            if hook_text:
+                clip.overlays = [autoedit.build_hook_overlay(hook_text, clip_duration=total).model_dump(mode="json")]
+            if settings.auto_zoom:
+                zooms = await asyncio.to_thread(
+                    autoedit.suggest_zooms, segments, words, ctx.audio_signals, ctx.visual, reframe=plan,
+                    src_w=info.width, src_h=info.height, aspect=settings.aspect_ratio,
+                    hook_line=_hook_line(ctx.analysis, p.start, p.end))
+                clip.zooms = [z.model_dump(mode="json") for z in zooms]
+            if template is not None:
+                await asyncio.to_thread(self._apply_template, template, clip, project, signals, hook_text, settings)
+                track = _parse(SubtitleTrack, clip.subtitle_track)
+                clip.subtitles_enabled = settings.subtitles_enabled and bool(track and track.cues)
+            if translate_ok and needs_translation(track, target_lang):
+                if ctx.options.get("skip_llm"):
+                    translate_ok = False
+                    _warn(ctx, "Subtitle translation skipped: continuing without the LLM")
+                else:
+                    try:
+                        async with ml_lock():
+                            track = await subtitles.translate_track(track, target_lang, llm_client(),
+                                                                    config().llm_model, ctx.token)
+                        clip.subtitle_track = track.model_dump(mode="json") if track else None
+                    except Exception as exc:
+                        _reraise_if_cancel(exc, ctx.token)
+                        translate_ok = False
+                        _warn(ctx, f"Subtitle translation failed, keeping the original language: {exc}")
             new_clips.append(clip)
             ctx.progress(0.1 + 0.85 * (i + 1) / n, f"Prepared clip {i + 1}/{len(proposals)}")
         ctx.token.raise_if_cancelled()
@@ -718,6 +904,54 @@ class SelectStage(Stage):
         update_project(ctx.project_id, analysis_warnings=[*(ctx.analysis.warnings), *ctx.warnings])
         publish_clips_changed(ctx.project_id)
         ctx.progress(1.0, f"{len(created)} clips ready for preview")
+
+    @staticmethod
+    def _segments(ctx: PipelineContext, start: float, end: float) -> list[Any]:
+        """Segments of a new clip: silences removed as visible cuts when ``remove_silences`` (§16.6)."""
+        from app.schemas.composition import ClipSegment
+        from app.services import timeline
+
+        if ctx.settings.remove_silences and ctx.audio_signals is not None:
+            return timeline.segments_from_silences(start, end, ctx.audio_signals.silences,
+                                                   ExportSettings().min_silence_s)
+        return [ClipSegment(id="s1", start=round(start, 3), end=round(end, 3))]
+
+    @staticmethod
+    def _template(settings: GenerationSettings) -> Any:
+        """Brand template for new clips: the project's ``template_id``, else the app default (or None)."""
+        from app.services import templates
+
+        with session_scope() as s:
+            return templates.template_for_new_clips(s, settings.template_id)
+
+    @staticmethod
+    def _apply_template(template: Any, clip: Clip, project: Project, signals: Any, hook_text: str | None,
+                        settings: GenerationSettings) -> None:
+        from app.services import templates
+
+        templates.apply_template(template, clip, project, template_id=template.id, signals=signals,
+                                 hook_text=hook_text)
+        templates.respect_automation_settings(clip, settings)
+
+    async def _hooks(self, ctx: PipelineContext, proposals: list[Any]) -> dict[str, str]:
+        """On-screen hook per proposal index (``"0"``, ``"1"``…) with ONE LLM request for the whole project
+        (§16.6); titles are used without the LLM or when it fails."""
+        from app.services import autoedit
+
+        items = [autoedit.HookInput(clip_id=str(i), title=p.title, transcript_excerpt=p.transcript_excerpt,
+                                    hook_line=_hook_line(ctx.analysis, p.start, p.end), category=p.category)
+                 for i, p in enumerate(proposals)]
+        language = ctx.settings.subtitle_language or (ctx.transcript.language if ctx.transcript else None)
+        if ctx.options.get("skip_llm"):
+            return await autoedit.generate_hooks(items, language, None, None)
+        ctx.progress(0.05, "Writing hooks")
+        try:
+            async with ml_lock():
+                return await autoedit.generate_hooks(items, language, llm_client(), config().llm_model, ctx.token)
+        except Exception as exc:
+            _reraise_if_cancel(exc, ctx.token)
+            _warn(ctx, f"Hook texts written from the clip titles (LLM failed: {exc})")
+            return await autoedit.generate_hooks(items, language, None, None)
 
     @staticmethod
     def _commit_clips(project_id: str, clips: list[Clip], *, replace_existing: bool) -> None:

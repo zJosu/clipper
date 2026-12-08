@@ -242,7 +242,7 @@ export function CapabilitiesPanel() {
           <h2 id="system-title" className="text-base font-semibold tracking-tight">
             System status
           </h2>
-          <p className="text-sm text-muted-foreground">Tools and local models ClipStudio uses on this Mac.</p>
+          <p className="text-sm text-muted-foreground">Tools and local models Clipper uses on this Mac.</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void caps.refetch()} disabled={caps.isFetching}>
           <RefreshCw className={cn(caps.isFetching && "animate-spin")} aria-hidden />

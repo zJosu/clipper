@@ -53,7 +53,7 @@ export function libassEmScale(family: string): number {
 // --------------------------------------------------------------------------- fonts
 /** Private family name used for the @font-face rules so the page never mixes in other copies of the font. */
 export function fontFaceFamily(family: string): string {
-  return `ClipStudio ${family}`;
+  return `Clipper ${family}`;
 }
 
 export function cssFontStack(family: string): string {

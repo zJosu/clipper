@@ -6,6 +6,7 @@ import {
   FileDown,
   Hand,
   Loader2,
+  MessageSquareText,
   MoreHorizontal,
   PenLine,
   Play,
@@ -17,6 +18,7 @@ import {
   Trash2,
   Volume2,
   Waves,
+  ZoomIn,
 } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
@@ -46,11 +48,14 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { mediaUrl, subtitlesUrl } from "@/lib/api/client";
 import { useDeleteClip, useRenderPreview, useUpdateClip } from "@/lib/api/hooks";
-import type { ClipRead } from "@/lib/api/types";
+import type { ClipRead, SourceRangeMap } from "@/lib/api/types";
 import { formatDuration } from "@/lib/format";
+import { hasPartialSource, workSpanToOrig } from "@/lib/source-ranges";
 import { cn } from "@/lib/utils";
 
 import { editorHref, useStartExport } from "./clip-actions";
+import { hasPublishTexts } from "./publish-texts";
+import { PublishTextsDialog } from "./publish-texts-dialog";
 import { ScorePopover } from "./score-popover";
 
 export function categoryLabel(category: string): string {
@@ -70,16 +75,24 @@ export interface ClipCardProps {
   onSelectedChange: (selected: boolean) => void;
   /** Show the project title (library view). */
   showProject?: boolean;
+  /** Project work→original time map: timestamps are shown in ORIGINAL video time. */
+  sourceRanges?: SourceRangeMap[];
   className?: string;
 }
 
 /** Vertical clip card: hover-to-play preview, scores, rationale and actions. */
-export function ClipCard({ clip, selected, onSelectedChange, showProject, className }: ClipCardProps) {
+export function ClipCard({ clip, selected, onSelectedChange, showProject, sourceRanges, className }: ClipCardProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [withSound, setWithSound] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const orig = workSpanToOrig(clip.start, clip.end, sourceRanges);
+  const partial = hasPartialSource(sourceRanges);
+  const hookCount = clip.overlays.filter((o) => o.kind === "hook").length;
+  const zoomCount = clip.zooms.length;
+  const textsReady = hasPublishTexts(clip.publish);
 
   const update = useUpdateClip({ optimistic: true });
   const preview = useRenderPreview();
@@ -235,13 +248,44 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, classN
               AI
             </Badge>
           )}
+          {hookCount ? (
+            <Badge variant="outline" className="h-5 text-[11px] font-normal text-muted-foreground" title="Hook text overlay">
+              Hook
+            </Badge>
+          ) : null}
+          {zoomCount ? (
+            <Badge
+              variant="outline"
+              className="h-5 gap-1 text-[11px] font-normal text-muted-foreground tabular-nums"
+              title={`${zoomCount} punch-in zoom${zoomCount === 1 ? "" : "s"}`}
+            >
+              <ZoomIn aria-hidden />
+              {zoomCount}
+            </Badge>
+          ) : null}
+          {textsReady ? (
+            <button
+              type="button"
+              onClick={() => setPublishOpen(true)}
+              className="inline-flex h-5 items-center gap-1 rounded-full border border-border px-2 text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+              title="Publish texts ready"
+            >
+              <MessageSquareText className="size-3" aria-hidden />
+              Texts
+            </button>
+          ) : null}
         </div>
 
         <h3 className="line-clamp-2 text-sm font-medium leading-snug" title={clip.title}>
           {clip.title}
         </h3>
         <div className="flex items-center gap-2 text-muted-foreground">
-          <Timestamp seconds={clip.start} end={clip.end} decimals={0} />
+          <Timestamp
+            seconds={orig.start}
+            end={orig.end}
+            decimals={0}
+            title={partial ? "Time in the original video (this project processed only part of it)" : "Time in the source video"}
+          />
           {showProject && clip.project_title ? (
             <Link
               href={`/projects/${clip.project_id}`}
@@ -331,6 +375,10 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, classN
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setPublishOpen(true)}>
+                <MessageSquareText aria-hidden />
+                Publish texts…
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => preview.mutate(clip.id, { onSuccess: () => toast.success("Preview render queued") })}
               >
@@ -360,6 +408,8 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, classN
           </DropdownMenu>
         </div>
       </div>
+
+      {publishOpen ? <PublishTextsDialog clip={clip} open={publishOpen} onOpenChange={setPublishOpen} /> : null}
 
       <AlertDialog open={confirmDelete} onOpenChange={(o) => !del.isPending && setConfirmDelete(o)}>
         <AlertDialogContent>

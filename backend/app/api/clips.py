@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.core.errors import AppError, ErrorCode, not_found
 from app.core.events import bus
 from app.models.tables import Clip, Job, Project, utcnow
+from app.schemas.analysis import Transcript
 from app.schemas.api import (
     BatchExportRequest,
     ClipRead,
@@ -26,10 +27,16 @@ from app.schemas.api import (
     RegenerateSubtitlesRequest,
 )
 from app.schemas.common import ClipStatus, JobKind, JobStatus, ReframeMethod
+from app.schemas.composition import ClipSegment, TextOverlay, ZoomEvent
 from app.schemas.editing import ExportSettings, ReframePlan, SubtitleStyle, SubtitleTrack
+from app.services import templates as svc_templates
+from app.services import timeline
 from app.services.clips import (
     clip_dir_path,
+    clip_overlays,
+    clip_segments,
     clip_to_read,
+    clip_zooms,
     effective_config,
     ensure_subtitle_track,
     export_basename,
@@ -41,6 +48,7 @@ from app.services.clips import (
     project_settings,
     publish_clip,
     publish_clips_changed,
+    set_clip_segments,
     svc,
     translate_clip_subtitles,
 )
@@ -80,7 +88,7 @@ def schedule_translation(clip_id: str, jobs: JobManager) -> None:
     task.add_done_callback(_background.discard)
 
 
-def _rebuild_track(clip: Clip, project: Project, session: Session) -> bool:
+def _rebuild_track(clip: Clip, project: Project, session: Session, transcript: Transcript | None = None) -> bool:
     """Rebuild subtitles after a timing/style change (only when the user did not edit them).
 
     Returns True when the rebuilt track still has to be translated to the project's subtitle language.
@@ -88,7 +96,7 @@ def _rebuild_track(clip: Clip, project: Project, session: Session) -> bool:
     previous = SubtitleTrack.model_validate(clip.subtitle_track) if clip.subtitle_track else None
     if previous is not None and previous.edited:
         return False
-    track = ensure_subtitle_track(clip, project, transcript=load_transcript(
+    track = ensure_subtitle_track(clip, project, transcript=transcript or load_transcript(
         project, effective_config(session).whisper_model))
     return needs_translation(track, project_settings(project).subtitle_language)
 
@@ -101,25 +109,75 @@ async def read_clip(clip_id: str, session: SessionDep) -> ClipRead:
     return clip_to_read(clip, project)
 
 
+OUTPUT_TOLERANCE_S = 0.05
+
+
+def _media_duration(project: Project) -> float | None:
+    if project.media_info and project.media_info.get("duration"):
+        return float(project.media_info["duration"])
+    return project.duration
+
+
+def _check_in_output(kind: str, items: list[TextOverlay] | list[ZoomEvent], total: float) -> None:
+    """Overlays / zooms must lie inside the clip's output timeline ``[0, total]`` (422 otherwise)."""
+    for it in items:
+        if it.start >= total or it.end > total + OUTPUT_TOLERANCE_S:
+            raise AppError(ErrorCode.VALIDATION,
+                           f"{kind} '{it.id}' ({it.start:.2f}–{it.end:.2f} s) is outside the clip (0–{total:.2f} s)",
+                           details={"id": it.id, "duration": round(total, 3)})
+
+
+def _clamp_end[T: (TextOverlay, ZoomEvent)](items: list[T], total: float) -> list[T]:
+    return [it if it.end <= total else it.model_copy(update={"end": round(total, 3)}) for it in items]
+
+
+def _replan(method: ReframeMethod, segments: list[ClipSegment], project: Project, clip: Clip,
+            zoom: float) -> ReframePlan:
+    info = project_media_info(project)
+    aspect = (ExportSettings.model_validate(clip.export_settings).aspect_ratio if clip.export_settings
+              else project_settings(project).aspect_ratio)
+    if len(segments) == 1:
+        plan: ReframePlan = svc("reframing").plan_reframe(method, segments[0].start, segments[0].end,
+                                                          load_visual(project), info.width, info.height, aspect)
+        return plan.model_copy(update={"zoom": zoom})
+    return svc_templates.replan_reframe(method, segments, load_visual(project), info, aspect, zoom)
+
+
 @router.patch("/clips/{clip_id}", response_model=ClipRead, responses=errors(404, 409, 422))
 async def update_clip(clip_id: str, body: ClipUpdate, session: SessionDep, jobs: JobsDep) -> ClipRead:
-    """Edit times, framing, subtitles, style, volume, review state, notes…
+    """Edit times/segments, framing, subtitles, texts, zooms, style, volume, review state, notes…
 
-    Changing start/end rebuilds the subtitles from the transcript unless they were edited manually. Visual
-    changes mark the preview as stale (``preview_stale``); call ``POST /clips/{id}/preview`` to re-render.
+    v2 composition: ``segments`` (work time, output = segments concatenated) replace ``start``/``end`` (which become
+    their envelope). When the segments change, every output-time track is moved with them on the server
+    (ARCHITECTURE §16.2, ``services/timeline``) unless the same request provides it: crop keyframes are remapped
+    (SMART/CENTER framing is re-planned per segment), overlays and zooms are remapped, and an unedited subtitle
+    track is rebuilt from the transcript (edited tracks are remapped). Changing ``start``/``end`` of a
+    one-segment clip moves that segment (v1 behaviour); a multi-segment clip must be edited through ``segments``.
+    Overlays and zooms must lie inside the output duration (422). Visual changes mark the preview as stale
+    (``preview_stale``); call ``POST /clips/{id}/preview`` to re-render.
     """
     clip, project = _clip_and_project(session, clip_id)
     data = body.model_dump(exclude_unset=True)
-    start = body.start if body.start is not None else clip.start
-    end = body.end if body.end is not None else clip.end
-    times_changed = (start, end) != (clip.start, clip.end)
-    if times_changed:
-        duration = project.duration
-        if project.media_info and project.media_info.get("duration"):
-            duration = float(project.media_info["duration"])
-        validate_clip_range(start, end, duration)
+    duration = _media_duration(project)
+    old_segments = clip_segments(clip)
+    new_segments: list[ClipSegment] | None = None
+    if body.segments is not None:
+        if not duration:
+            raise AppError(ErrorCode.CONFLICT, "The source video has not been imported yet", recoverable=True)
+        new_segments = timeline.validate_segments(body.segments, duration)
+    else:
+        start = body.start if body.start is not None else clip.start
+        end = body.end if body.end is not None else clip.end
+        if (start, end) != (clip.start, clip.end):
+            validate_clip_range(start, end, duration)
+            if len(old_segments) > 1:
+                raise AppError(ErrorCode.VALIDATION,
+                               "This clip has several segments: edit its segments instead of start/end")
+            new_segments = [old_segments[0].model_copy(update={"start": start, "end": end})]
     if body.status is not None and body.status == ClipStatus.EXPORTED and clip.status != ClipStatus.EXPORTED.value:
         raise AppError(ErrorCode.VALIDATION, "Clips are marked as exported by the export job")
+    if "template_id" in data and body.template_id is not None:
+        svc_templates.get_template_row(session, body.template_id)  # 404 when it does not exist
 
     for field in ("title", "description", "category", "subtitles_enabled", "volume", "reviewed",
                   "creator_notes", "attribution_text", "hashtags"):
@@ -131,6 +189,10 @@ async def update_clip(clip_id: str, body: ClipUpdate, session: SessionDep, jobs:
         clip.reframe = body.reframe.model_dump(mode="json")
     if body.export_settings is not None:
         clip.export_settings = body.export_settings.model_dump(mode="json")
+    if body.publish is not None:
+        clip.publish = body.publish.model_dump(mode="json")
+    if "template_id" in data:
+        clip.template_id = body.template_id
     style_changed = False
     if body.subtitle_style is not None:
         new_style = body.subtitle_style.model_dump(mode="json")
@@ -138,22 +200,48 @@ async def update_clip(clip_id: str, body: ClipUpdate, session: SessionDep, jobs:
         clip.subtitle_style = new_style
     if body.subtitle_track is not None:
         clip.subtitle_track = body.subtitle_track.model_copy(update={"edited": True}).model_dump(mode="json")
-    clip.start, clip.end = start, end
 
-    if times_changed:
-        current = ReframePlan.model_validate(clip.reframe or {})
-        if body.reframe is None and current.method in (ReframeMethod.SMART, ReframeMethod.CENTER):
-            info = project_media_info(project)
-            aspect = (ExportSettings.model_validate(clip.export_settings).aspect_ratio if clip.export_settings
-                      else project_settings(project).aspect_ratio)
-            plan = await asyncio.to_thread(
-                svc("reframing").plan_reframe, current.method, start, end, load_visual(project),
-                info.width, info.height, aspect,
-            )
-            clip.reframe = plan.model_copy(update={"zoom": current.zoom}).model_dump(mode="json")
+    old_bounds = timeline.bounds(old_segments)
+    times_changed = new_segments is not None and timeline.bounds(new_segments) != old_bounds
+    if new_segments is not None:
+        set_clip_segments(clip, new_segments)
+    segments = new_segments or old_segments
+    total = timeline.total_duration(segments)
+
     translate = False
-    if body.subtitle_track is None and (times_changed or style_changed):
+    if times_changed:
+        assert new_segments is not None
+        current = ReframePlan.model_validate(clip.reframe or {})
+        previous_track = SubtitleTrack.model_validate(clip.subtitle_track) if clip.subtitle_track else None
+        remapped = timeline.remap_all(old_bounds, timeline.bounds(new_segments), current, previous_track,
+                                      clip_overlays(clip), clip_zooms(clip))
+        if body.reframe is None:
+            if current.method in (ReframeMethod.SMART, ReframeMethod.CENTER):
+                plan = await asyncio.to_thread(_replan, current.method, new_segments, project, clip, current.zoom)
+                clip.reframe = plan.model_dump(mode="json")
+            elif remapped.reframe is not None:
+                clip.reframe = remapped.reframe.model_dump(mode="json")
+        if body.subtitle_track is None:
+            transcript = load_transcript(project, effective_config(session).whisper_model)
+            if remapped.track is not None and ((previous_track is not None and previous_track.edited)
+                                               or transcript is None or not transcript.has_speech):
+                # edited by the user, or no transcript to rebuild from (cache removed): move the cues
+                clip.subtitle_track = remapped.track.model_dump(mode="json")
+            else:
+                translate = _rebuild_track(clip, project, session, transcript)
+        if body.overlays is None:
+            clip.overlays = [o.model_dump(mode="json") for o in remapped.overlays]
+        if body.zooms is None:
+            clip.zooms = [z.model_dump(mode="json") for z in remapped.zooms]
+    elif body.subtitle_track is None and style_changed:
         translate = _rebuild_track(clip, project, session)
+
+    if body.overlays is not None:
+        _check_in_output("Text", body.overlays, total)
+        clip.overlays = [o.model_dump(mode="json") for o in _clamp_end(list(body.overlays), total)]
+    if body.zooms is not None:
+        _check_in_output("Zoom", body.zooms, total)
+        clip.zooms = [z.model_dump(mode="json") for z in _clamp_end(list(body.zooms), total)]
 
     clip.updated_at = utcnow()
     session.add(clip)

@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   ListVideo,
   Menu,
+  Palette,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -29,8 +30,10 @@ import { useSidebarCollapsed, useTheme } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
 import { useWsStatus } from "@/lib/ws";
 
+import { BrandSync } from "@/components/brand/brand-sync";
+import { Logo } from "@/components/brand/logo";
+
 import { BackendOfflineBanner } from "./backend-offline-banner";
-import { Logo } from "./logo";
 
 interface NavItem {
   href: string;
@@ -45,6 +48,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: "/projects", label: "My projects", icon: FolderKanban },
   { href: "/library", label: "Clip library", icon: Clapperboard },
   { href: "/queue", label: "Processing queue", icon: ListVideo },
+  { href: "/templates", label: "Brand templates", icon: Palette },
 ];
 
 const SECONDARY_ITEMS: readonly NavItem[] = [{ href: "/settings", label: "Settings", icon: Settings }];
@@ -269,7 +273,7 @@ function SidebarBody({
           href="/"
           onClick={onNavigate}
           className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none"
-          aria-label="ClipStudio AI — Dashboard"
+          aria-label="Clipper — Dashboard"
         >
           <Logo collapsedHidden="sidebar-collapsed:hidden" />
         </Link>
@@ -337,6 +341,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-svh bg-background">
+      <BrandSync />
       <a
         href="#main"
         className="sr-only z-50 rounded-md bg-primary-solid px-3 py-2 text-sm text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
@@ -356,7 +361,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Button variant="ghost" size="icon" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
             <Menu aria-hidden />
           </Button>
-          <Link href="/" aria-label="ClipStudio AI — Dashboard" className="rounded-lg">
+          <Link href="/" aria-label="Clipper — Dashboard" className="rounded-lg">
             <Logo />
           </Link>
         </header>
@@ -364,7 +369,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
           <SheetContent side="left" className="w-72 border-sidebar-border bg-sidebar p-0 sm:max-w-72" showCloseButton={false}>
             <SheetTitle className="sr-only">Navigation</SheetTitle>
-            <SheetDescription className="sr-only">Main navigation of ClipStudio AI</SheetDescription>
+            <SheetDescription className="sr-only">Main navigation of Clipper</SheetDescription>
             <SidebarBody desktop={false} onNavigate={() => setMobileOpen(false)} />
           </SheetContent>
         </Sheet>

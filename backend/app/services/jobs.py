@@ -43,6 +43,9 @@ log = logging.getLogger(__name__)
 
 PIPELINE_KINDS = frozenset({JobKind.PIPELINE, JobKind.REANALYZE})
 RENDER_KINDS = frozenset({JobKind.PREVIEW, JobKind.EXPORT})
+# v2: LLM-only jobs (serialized with Whisper/LLM work by ``ml_lock``) run in their own lane, so they never block
+# renders/exports nor the project's pipeline lane. Their runner is registered with ``register_job_handler``.
+AI_KINDS = frozenset({JobKind.PUBLISH_TEXTS})
 ACTIVE_STATUSES = frozenset({JobStatus.QUEUED, JobStatus.RUNNING})
 RETRYABLE_STATUSES = frozenset(
     {JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.INTERRUPTED, JobStatus.NEEDS_ATTENTION}
@@ -68,6 +71,15 @@ class JobRunner(Protocol):
 
 def _now() -> datetime:
     return utcnow()
+
+
+# v2: runners of job kinds handled outside the pipeline runner (registered by their feature module at import).
+_EXTRA_RUNNERS: dict[JobKind, JobRunner] = {}
+
+
+def register_job_handler(kind: JobKind, runner: JobRunner) -> None:
+    """Route jobs of ``kind`` to ``runner`` (its ``plan_stages`` / ``run``) instead of the pipeline runner."""
+    _EXTRA_RUNNERS[kind] = runner
 
 
 @dataclass
@@ -204,6 +216,7 @@ class JobManager:
         self._lanes = [
             _Lane("pipeline", PIPELINE_KINDS, settings.max_pipeline_jobs),
             _Lane("render", RENDER_KINDS, settings.max_render_jobs),
+            _Lane("ai", AI_KINDS, 1),
         ]
         self._active: dict[str, _Active] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -327,7 +340,7 @@ class JobManager:
     ) -> Job:
         payload = dict(payload or {})
         try:
-            planned = self.runner.plan_stages(kind, payload)
+            planned = _EXTRA_RUNNERS.get(kind, self.runner).plan_stages(kind, payload)
         except Exception as exc:  # planning is cosmetic; never block enqueueing
             log.warning("could not plan stages", extra=ctx(kind=kind.value, error=str(exc)))
             planned = []
@@ -589,7 +602,7 @@ class JobManager:
                 s.refresh(job)
             publish_job(job)
             log.info("job started", extra=ctx(job_id=job_id, kind=handle.kind.value, attempts=handle.attempts))
-            result = await self.runner.run(handle) or {}
+            result = await _EXTRA_RUNNERS.get(handle.kind, self.runner).run(handle) or {}
             final = JobStatus.SUCCEEDED
         except asyncio.CancelledError:
             final = JobStatus.INTERRUPTED if self._stopping else JobStatus.CANCELLED

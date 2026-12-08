@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CLIP_SORT_LABELS, CLIP_STATUSES } from "@/lib/api/constants";
-import { useLibraryClips, useProjects } from "@/lib/api/hooks";
+import { useLibraryClips, useProjects, useProjectsSourceRanges } from "@/lib/api/hooks";
 import type { ClipSort, ClipStatus, LibraryClipParams } from "@/lib/api/types";
 import { NEW_PROJECT_HREF } from "@/lib/new-project";
 
@@ -45,6 +45,8 @@ export function LibraryView() {
     limit,
   };
   const clips = useLibraryClips(params);
+  const projectIds = useMemo(() => (clips.data?.items ?? []).map((c) => c.project_id), [clips.data]);
+  const rangesByProject = useProjectsSourceRanges(projectIds);
   const projects = useProjects({ limit: 200 });
 
   const items = useMemo(() => clips.data?.items ?? [], [clips.data]);
@@ -205,6 +207,7 @@ export function LibraryView() {
             showProject
             aspect={dominantAspect(items)}
             dimmed={clips.isPlaceholderData}
+            rangesFor={(id) => rangesByProject.get(id)}
           />
           {items.length < total ? (
             <div className="flex justify-center pt-2">

@@ -19,8 +19,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.api import assets as assets_api
+from app.api import batch as batch_api
 from app.api import clips, jobs, library, media, projects, sources, system, uploads, ws
+from app.api import publish as publish_api
 from app.api import settings as settings_api
+from app.api import templates as templates_api
 from app.api.system import app_version
 from app.config import get_settings
 from app.core.errors import AppError, ErrorCode
@@ -122,6 +126,10 @@ def create_app() -> FastAPI:
     )
     for module in (system, settings_api, sources, uploads, projects, clips, library, jobs, media, ws):
         app.include_router(module.router)
+    for module in (templates_api, assets_api, publish_api):  # v2: brand templates/assets, publish texts
+        app.include_router(module.router)
+    app.include_router(batch_api.router)  # v2: POST /api/projects/batch
+    app.include_router(sources.storyboard_media_router)  # v2: GET /api/media/storyboards/{key}/{file}
     return app
 
 

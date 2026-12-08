@@ -74,7 +74,16 @@ const STATUS_TEXT: Partial<Record<StageStatus, string>> = {
 };
 
 /** Vertical stepper of job stages with measured progress, live message and elapsed time. */
-export function StageList({ stages, attention }: { stages: StageState[]; attention?: boolean }) {
+export function StageList({
+  stages,
+  attention,
+  notes,
+}: {
+  stages: StageState[];
+  attention?: boolean;
+  /** Static per-stage hints shown while the backend has no message for the stage (e.g. selected ranges). */
+  notes?: Partial<Record<string, string>>;
+}) {
   const anyRunning = stages.some((s) => s.status === "running");
   const now = useNow(anyRunning);
 
@@ -141,6 +150,10 @@ export function StageList({ stages, attention }: { stages: StageState[]; attenti
                   title={stage.message}
                 >
                   {stage.message}
+                </p>
+              ) : notes?.[stage.key] && !failed ? (
+                <p className="mt-1 truncate text-xs text-muted-foreground" title={notes[stage.key]}>
+                  {notes[stage.key]}
                 </p>
               ) : null}
             </div>

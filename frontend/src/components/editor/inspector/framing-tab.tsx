@@ -8,6 +8,7 @@ import { REFRAME_METHOD_LABELS } from "@/lib/api/constants";
 import type { ReframeMethod } from "@/lib/api/types";
 import { formatTimestamp } from "@/lib/format";
 import { DEFAULT_SPLIT_BOTTOM, DEFAULT_SPLIT_TOP } from "@/lib/geometry";
+import { totalDuration } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 
 import { useDraft, useEditor } from "../editor-context";
@@ -30,7 +31,7 @@ export function FramingTab() {
   const actions = useEditorActions();
   const plan = draft.reframe;
   const cropMethod = plan.method === "smart" || plan.method === "center" || plan.method === "manual";
-  const clipDur = draft.end - draft.start;
+  const clipDur = totalDuration(draft.segments);
 
   return (
     <div>
@@ -142,7 +143,7 @@ export function FramingTab() {
                     className="font-mono text-xs text-foreground tabular-nums hover:text-primary"
                     onClick={() => {
                       controller.pause();
-                      controller.seek(draft.start + k.t);
+                      controller.seek(k.t);
                       ui.setSelectedKeyframe(k.t);
                     }}
                     title="Go to keyframe"

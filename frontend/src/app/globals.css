@@ -3,7 +3,7 @@
 @import "shadcn/tailwind.css";
 
 /*
- * ClipStudio AI design tokens.
+ * Clipper design tokens.
  * Dark is the default theme (tokens on :root and .dark); .light overrides them.
  * The theme class on <html> is applied before paint by an inline script (see app/layout.tsx).
  */
@@ -287,4 +287,16 @@
       0 0 0 1px color-mix(in oklab, var(--primary) 40%, transparent),
       0 8px 24px -8px color-mix(in oklab, var(--primary) 45%, transparent);
   }
+}
+
+/* Clipper logo: every variant is rendered, <html data-logo> (Settings → Appearance) selects the visible one. */
+.clipper-logo {
+  display: none;
+}
+html:not([data-logo]) .clipper-logo[data-variant="a"],
+html[data-logo="a"] .clipper-logo[data-variant="a"],
+html[data-logo="b"] .clipper-logo[data-variant="b"],
+html[data-logo="c"] .clipper-logo[data-variant="c"],
+html[data-logo="d"] .clipper-logo[data-variant="d"] {
+  display: inline-flex;
 }

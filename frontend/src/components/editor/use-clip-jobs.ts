@@ -16,7 +16,7 @@ interface JobIds {
   export?: string;
 }
 
-const storageKey = (clipId: string) => `clipstudio:clip-jobs:${clipId}`;
+const storageKey = (clipId: string) => `clipper:clip-jobs:${clipId}`;
 
 function readIds(clipId: string): JobIds {
   if (typeof window === "undefined") return {};

@@ -1,5 +1,6 @@
-"""Subtitles: cue building from word timestamps, presets, ASS (per-word highlight) / SRT writers, retiming for
-silence removal and LLM translation.
+"""Subtitles and on-screen texts: cue building from word timestamps (also for multi-segment clips), presets,
+ASS (per-word highlight + text overlays, ARCHITECTURE §16.5) / SRT writers, retiming for silence removal and LLM
+translation.
 
 Burned subtitles are rendered by libass with ``fontsdir`` = ``Settings.fonts_dir``. libass cannot pick weights
 inside variable fonts, so we reference STATIC font files through their legacy family names
@@ -12,18 +13,20 @@ import json
 import logging
 import math
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, overload
 
 from app.config import get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.proc import CancelToken
 from app.logging_setup import ctx
 from app.schemas.analysis import Transcript, Word
-from app.schemas.editing import SubtitleCue, SubtitleStyle, SubtitleTrack, SubtitleWord
+from app.schemas.composition import ClipSegment, OverlayStyle, TextOverlay
+from app.schemas.editing import RenderSegment, SubtitleCue, SubtitleStyle, SubtitleTrack, SubtitleWord
 
 log = logging.getLogger(__name__)
 
@@ -210,6 +213,38 @@ def _r(v: float) -> float:
     return round(v, 3)
 
 
+def build_track_for_segments(transcript: Transcript, segments: Sequence[ClipSegment | RenderSegment],
+                             style: SubtitleStyle, language: str | None) -> SubtitleTrack:
+    """Cues of a multi-segment clip in OUTPUT time (§16.1): each segment's words (work time) are grouped on their
+    own and shifted by the segment's output offset, so a cue never spans a cut."""
+    if not segments:
+        raise AppError(ErrorCode.VALIDATION, "A clip needs at least one segment")
+    cues: list[SubtitleCue] = []
+    offset = 0.0
+    lang = language or transcript.language
+    for seg in segments:
+        part = build_track(transcript, seg.start, seg.end, style, lang)
+        for c in part.cues:
+            cues.append(SubtitleCue(
+                id=len(cues) + 1, start=_r(c.start + offset), end=_r(c.end + offset), text=c.text,
+                words=[SubtitleWord(start=_r(w.start + offset), end=_r(w.end + offset), text=w.text)
+                       for w in c.words],
+            ))
+        offset += seg.end - seg.start
+    return SubtitleTrack(language=lang, cues=cues)
+
+
+def shift_track(track: SubtitleTrack, offset: float) -> SubtitleTrack:
+    """Track delayed by ``offset`` seconds (e.g. sidecar subtitles of an export that starts with an intro)."""
+    if abs(offset) < 1e-9:
+        return track.model_copy(deep=True)
+    cues = [c.model_copy(update={
+        "start": _r(max(0.0, c.start + offset)), "end": _r(max(0.01, c.end + offset)),
+        "words": [w.model_copy(update={"start": _r(w.start + offset), "end": _r(w.end + offset)}) for w in c.words],
+    }) for c in track.cues]
+    return track.model_copy(update={"cues": cues})
+
+
 # --------------------------------------------------------------------------- retiming (silence removal)
 def _map_time(t: float, segs: Sequence[tuple[float, float]], offsets: Sequence[float]) -> float | None:
     for (a, b), off in zip(segs, offsets, strict=True):
@@ -313,11 +348,16 @@ def _cue_lines(text: str, max_chars: int) -> int:
     return max(1, math.ceil(len(text) / max(1, max_chars)))
 
 
-def to_ass(track: SubtitleTrack, style: SubtitleStyle, width: int, height: int,
-           fonts_dir: Path | str | None = None) -> str:
-    """Advanced SubStation script sized for the output frame (PlayRes = output size)."""
-    if width <= 0 or height <= 0:
-        raise AppError(ErrorCode.VALIDATION, "Invalid subtitle canvas size")
+_STYLE_FIELDS = ("Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+                 "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                 "Alignment, MarginL, MarginR, MarginV, Encoding")
+
+
+def _subtitle_parts(track: SubtitleTrack | None, style: SubtitleStyle, width: int, height: int,
+                    fonts_dir: Path | str | None) -> tuple[list[str], list[str]]:
+    """(style lines, dialogue lines) of the subtitle track."""
+    if track is None or not track.cues:
+        return [], []
     k = width / 1080
     font = resolve_ass_font(style.font_family, style.font_weight, fonts_dir)
     size = max(8, round(style.font_size * k))
@@ -336,10 +376,6 @@ def to_ass(track: SubtitleTrack, style: SubtitleStyle, width: int, height: int,
         base_outline_c = ass_color(style.box_color, round((1 - style.box_opacity) * 255))
         base_back = ass_color(style.box_color, 255)
         shadow = 0.0
-
-    fields = "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, " \
-             "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, " \
-             "MarginL, MarginR, MarginV, Encoding"
 
     def style_line(name: str, prim: str, border: int, outl: float, outl_c: str, back: str, shd: float) -> str:
         return (f"Style: {name},{font.fontname},{size},{prim},{prim},{outl_c},{back},{font.bold},0,0,0,100,100,0,0,"
@@ -390,9 +426,313 @@ def to_ass(track: SubtitleTrack, style: SubtitleStyle, width: int, height: int,
                 ev(0, a, b, "HBox", "{\\3a&HFF&}" + " ".join(parts))
                 ev(1, a, b, "Main", " ".join(disp(w.text) for w in words))
 
+    return styles, events
+
+
+# --------------------------------------------------------------------------- text overlays (§16.5)
+OVERLAY_PRESETS: dict[str, OverlayStyle] = {
+    "hook_bold": OverlayStyle(
+        preset="hook_bold", font_family="Montserrat", font_weight=900, font_size=84, uppercase=True,
+        text_color="#FFFFFF", outline_color="#000000", outline_width=6.0, shadow_depth=3.0, box_color=None,
+        box_opacity=0.85, accent_color="#FACC15", max_width=0.86, align="center",
+    ),
+    "hook_box": OverlayStyle(
+        preset="hook_box", font_family="Montserrat", font_weight=800, font_size=72, uppercase=True,
+        text_color="#111113", outline_color="#000000", outline_width=0.0, shadow_depth=0.0, box_color="#FFFFFF",
+        box_opacity=1.0, accent_color="#7C3AED", max_width=0.82, align="center",
+    ),
+    "label": OverlayStyle(
+        preset="label", font_family="Inter", font_weight=700, font_size=48, uppercase=False,
+        text_color="#FFFFFF", outline_color="#000000", outline_width=0.0, shadow_depth=0.0, box_color="#000000",
+        box_opacity=0.6, accent_color="#FACC15", max_width=0.7, align="center",
+    ),
+    "outline": OverlayStyle(
+        preset="outline", font_family="Anton", font_weight=400, font_size=110, uppercase=True,
+        text_color="#FFFFFF", outline_color="#000000", outline_width=9.0, shadow_depth=0.0, box_color=None,
+        box_opacity=0.85, accent_color="#FACC15", max_width=0.9, align="center",
+    ),
+    "news": OverlayStyle(
+        preset="news", font_family="Inter", font_weight=800, font_size=54, uppercase=True,
+        text_color="#FFFFFF", outline_color="#000000", outline_width=0.0, shadow_depth=0.0, box_color="#B91C1C",
+        box_opacity=0.95, accent_color="#FACC15", max_width=0.9, align="left",
+    ),
+    "minimal": OverlayStyle(
+        preset="minimal", font_family="Inter", font_weight=500, font_size=46, uppercase=False,
+        text_color="#FFFFFF", outline_color="#000000", outline_width=1.5, shadow_depth=2.0, box_color=None,
+        box_opacity=0.85, accent_color="#A78BFA", max_width=0.8, align="center",
+    ),
+}
+
+# Average advance width per character class, as a fraction of the ASS font size (libass scales a font so that
+# usWinAscent + usWinDescent = font size). Measured from the static files in backend/assets/fonts (hmtx/cmap,
+# lower/upper = English letter-frequency weighted means of a-z / A-Z, digit = mean of 0-9, punct = mean of
+# . , ! ? ' " - : ; ( )). Shared with frontend/src/lib/overlay-layout.ts through
+# backend/tests/fixtures/overlay_wrap_cases.json (regenerated and checked by tests/unit/test_overlay_layout.py).
+OVERLAY_FONT_METRICS: dict[str, dict[int, dict[str, float]]] = {
+    "Anton": {400: {"space": 0.1352, "upper": 0.2618, "lower": 0.2565, "digit": 0.2756, "punct": 0.1683}},
+    "Bebas Neue": {400: {"space": 0.1231, "upper": 0.2935, "lower": 0.2935, "digit": 0.3077, "punct": 0.1868}},
+    "Inter": {
+        400: {"space": 0.2324, "upper": 0.5459, "lower": 0.4265, "digit": 0.49, "punct": 0.2945},
+        500: {"space": 0.2203, "upper": 0.5501, "lower": 0.4336, "digit": 0.4978, "punct": 0.3053},
+        600: {"space": 0.2082, "upper": 0.5544, "lower": 0.4406, "digit": 0.5054, "punct": 0.3163},
+        700: {"space": 0.1957, "upper": 0.5587, "lower": 0.4477, "digit": 0.5133, "punct": 0.3272},
+        800: {"space": 0.1808, "upper": 0.5638, "lower": 0.4564, "digit": 0.5228, "punct": 0.3405},
+        900: {"space": 0.1646, "upper": 0.5695, "lower": 0.4658, "digit": 0.5331, "punct": 0.355},
+    },
+    "Montserrat": {
+        400: {"space": 0.1677, "upper": 0.4471, "lower": 0.3564, "digit": 0.373, "punct": 0.1915},
+        500: {"space": 0.1722, "upper": 0.4502, "lower": 0.3615, "digit": 0.3778, "punct": 0.1983},
+        600: {"space": 0.1767, "upper": 0.4537, "lower": 0.3674, "digit": 0.3838, "punct": 0.2065},
+        700: {"space": 0.1812, "upper": 0.4575, "lower": 0.3737, "digit": 0.3899, "punct": 0.215},
+        800: {"space": 0.1863, "upper": 0.4617, "lower": 0.3805, "digit": 0.3968, "punct": 0.2247},
+        900: {"space": 0.1921, "upper": 0.4661, "lower": 0.3878, "digit": 0.4038, "punct": 0.2346},
+    },
+    "Poppins": {
+        400: {"space": 0.1515, "upper": 0.3477, "lower": 0.3141, "digit": 0.3298, "punct": 0.1866},
+        500: {"space": 0.1476, "upper": 0.3561, "lower": 0.3178, "digit": 0.3362, "punct": 0.2032},
+        600: {"space": 0.1351, "upper": 0.3624, "lower": 0.3228, "digit": 0.3373, "punct": 0.2118},
+        700: {"space": 0.1203, "upper": 0.3696, "lower": 0.3285, "digit": 0.3386, "punct": 0.2216},
+        800: {"space": 0.1084, "upper": 0.3756, "lower": 0.3334, "digit": 0.3397, "punct": 0.2299},
+        900: {"space": 0.0965, "upper": 0.3817, "lower": 0.3382, "digit": 0.3408, "punct": 0.2381},
+    },
+}
+METRIC_FALLBACK_FAMILY = "Inter"  # unknown families (libass falls back to a system font)
+OVERLAY_LINE_HEIGHT = 1.0  # libass line pitch = font size
+OVERLAY_BOX_PAD = 0.18  # box padding (fraction of the font size, min 2 px), same as subtitles
+POP_MS = 150
+FADE_MS = 250
+SLIDE_MS = 250
+SLIDE_PX = 40  # at 1080 px width
+TYPEWRITER_CHAR_MS = 35
+TYPEWRITER_MIN_MS = 300
+TYPEWRITER_MAX_MS = 1200
+_ACCENT_RE = re.compile(r"\*([^\s*](?:[^*\n]*[^\s*])?)\*")  # *word* / *two words* (no inner edge spaces)
+
+
+def char_class(ch: str) -> str:
+    """Metric class of a character: space / digit / upper / lower / punct (Unicode general category)."""
+    cat = unicodedata.category(ch)
+    if cat == "Zs" or ch in "\t":
+        return "space"
+    if cat == "Nd":
+        return "digit"
+    if cat in ("Lu", "Lt"):
+        return "upper"
+    if cat.startswith("L"):
+        return "lower"
+    return "punct"
+
+
+def font_metrics(family: str, weight: int) -> dict[str, float]:
+    """Width table of the nearest weight (ties → heavier, like ``resolve_ass_font``) of ``family``."""
+    key = family.replace(" ", "").lower()
+    table = next((v for k, v in OVERLAY_FONT_METRICS.items() if k.replace(" ", "").lower() == key), None)
+    if table is None:
+        table = OVERLAY_FONT_METRICS[METRIC_FALLBACK_FAMILY]
+    w = min(table, key=lambda k: (abs(k - weight), -k))
+    return table[w]
+
+
+def text_width(text: str, metrics: dict[str, float], size: float) -> float:
+    return sum(metrics[char_class(ch)] for ch in text) * size
+
+
+def parse_accents(text: str) -> list[tuple[str, bool]]:
+    """``*word*`` → accented runs (markers removed). The accented text must start and end with a non-space
+    character (``5 * 3 = *15*`` accents only ``15``); unmatched asterisks stay literal."""
+    runs: list[tuple[str, bool]] = []
+    pos = 0
+    for m in _ACCENT_RE.finditer(text):
+        if m.start() > pos:
+            runs.append((text[pos:m.start()], False))
+        runs.append((m.group(1), True))
+        pos = m.end()
+    if pos < len(text):
+        runs.append((text[pos:], False))
+    return runs
+
+
+@dataclass(frozen=True)
+class OverlayLine:
+    chars: list[tuple[str, bool]]  # (character, accented)
+    width: float  # estimated px
+
+    @property
+    def text(self) -> str:
+        return "".join(c for c, _ in self.chars)
+
+
+@dataclass(frozen=True)
+class OverlayLayout:
+    font_size: int  # ASS font size (px on the output frame)
+    lines: list[OverlayLine]
+    max_width: float  # wrap width (px)
+
+    @property
+    def block_width(self) -> float:
+        return max((ln.width for ln in self.lines), default=0.0)
+
+    @property
+    def block_height(self) -> float:
+        return len(self.lines) * self.font_size * OVERLAY_LINE_HEIGHT
+
+
+def overlay_font_size(style: OverlayStyle, width: int) -> int:
+    return max(8, math.floor(style.font_size * width / 1080 + 0.5))
+
+
+def layout_overlay(text: str, style: OverlayStyle, width: int) -> OverlayLayout:
+    """Manual line wrapping shared with ``frontend/src/lib/overlay-layout.ts``.
+
+    1. uppercase (when the style says so), 2. ``*accent*`` markers removed (they never count), 3. paragraphs
+    split on ``\\n``, 4. words = runs of non-whitespace, 5. greedy fill: a word joins the line when
+    ``line + space + word ≤ max_width·W`` (estimated with ``OVERLAY_FONT_METRICS``), otherwise it starts a new
+    line; a word wider than the limit stays alone on its line (never broken)."""
+    size = overlay_font_size(style, width)
+    metrics = font_metrics(style.font_family, style.font_weight)
+    limit = style.max_width * width
+    display = text.upper() if style.uppercase else text
+    chars: list[tuple[str, bool]] = []
+    for run, accent in parse_accents(display):
+        chars.extend((c, accent) for c in run)
+    space_w = metrics["space"] * size
+    lines: list[OverlayLine] = []
+    paragraphs: list[list[tuple[str, bool]]] = [[]]
+    for c in chars:
+        if c[0] == "\n":
+            paragraphs.append([])
+        else:
+            paragraphs[-1].append(c)
+    for para in paragraphs:
+        words: list[list[tuple[str, bool]]] = []
+        cur: list[tuple[str, bool]] = []
+        for c in para:
+            if c[0].isspace():
+                if cur:
+                    words.append(cur)
+                    cur = []
+            else:
+                cur.append(c)
+        if cur:
+            words.append(cur)
+        line: list[tuple[str, bool]] = []
+        line_w = 0.0
+        for word in words:
+            ww = text_width("".join(c for c, _ in word), metrics, size)
+            if line and line_w + space_w + ww <= limit:
+                # the joining space takes the accent state of the word before it when both sides are accented
+                accent_space = line[-1][1] and word[0][1]
+                line = [*line, (" ", accent_space), *word]
+                line_w += space_w + ww
+            elif line:
+                lines.append(OverlayLine(line, line_w))
+                line, line_w = list(word), ww
+            else:
+                line, line_w = list(word), ww
+        if line:
+            lines.append(OverlayLine(line, line_w))
+    return OverlayLayout(font_size=size, lines=lines, max_width=limit)
+
+
+def _escape_char(c: str) -> str:
+    return {"\\": "/", "{": "(", "}": ")"}.get(c, c)
+
+
+def _overlay_style_line(name: str, style: OverlayStyle, size: int, k: float,
+                        fonts_dir: Path | str | None) -> str:
+    font = resolve_ass_font(style.font_family, style.font_weight, fonts_dir)
+    primary = ass_color(style.text_color)
+    if style.box_color:
+        border, outl = 3, max(2.0, size * OVERLAY_BOX_PAD)
+        outl_c = ass_color(style.box_color, round((1 - style.box_opacity) * 255))
+        back = ass_color("#000000", 255 if style.shadow_depth <= 0 else 0x80)
+    else:
+        border, outl = 1, style.outline_width * k
+        outl_c = ass_color(style.outline_color)
+        back = ass_color("#000000", 0x60)
+    return (f"Style: {name},{font.fontname},{size},{primary},{primary},{outl_c},{back},{font.bold},0,0,0,100,100,0,0,"
+            f"{border},{_fmt(outl)},{_fmt(style.shadow_depth * k)},5,0,0,0,1")
+
+
+def _alpha_tags(style: OverlayStyle) -> tuple[str, str]:
+    """(hidden, visible) per-component alpha overrides keeping the style's own outline/box/shadow alpha."""
+    if style.box_color:
+        outl_a = round((1 - style.box_opacity) * 255)
+        back_a = 255 if style.shadow_depth <= 0 else 0x80
+    else:
+        outl_a, back_a = 0, 0x60
+    return ("\\1a&HFF&\\3a&HFF&\\4a&HFF&", f"\\1a&H00&\\3a&H{outl_a:02X}&\\4a&H{back_a:02X}&")
+
+
+def overlay_event(ov: TextOverlay, style_name: str, layer: int, width: int, height: int) -> str | None:
+    """One ASS Dialogue line for an overlay (None when the text is empty after wrapping)."""
+    st = ov.style
+    lay = layout_overlay(ov.text, st, width)
+    if not lay.lines:
+        return None
+    k = width / 1080
+    x, y = round(ov.x * width), round(ov.y * height)
+    an = 5
+    if st.align == "left":
+        an, x = 4, round(ov.x * width - lay.block_width / 2)
+    elif st.align == "right":
+        an, x = 6, round(ov.x * width + lay.block_width / 2)
+    dur_ms = max(1, round((ov.end - ov.start) * 1000))
+    tags = [f"\\an{an}", "\\q2"]
+    if ov.animation == "slide_up":
+        tags.append(f"\\move({x},{y + round(SLIDE_PX * k)},{x},{y},0,{min(SLIDE_MS, dur_ms // 2)})")
+        tags.append(f"\\fad({min(SLIDE_MS, dur_ms // 2)},{min(200, dur_ms // 2)})")
+    else:
+        tags.append(f"\\pos({x},{y})")
+    if ov.animation == "fade":
+        f = min(FADE_MS, dur_ms // 2)
+        tags.append(f"\\fad({f},{f})")
+    elif ov.animation == "pop":
+        p = min(POP_MS, dur_ms // 2)
+        tags.append(f"\\fad({p},{p})\\fscx70\\fscy70\\t(0,{p},\\fscx100\\fscy100)")
+    text_c, accent_c = _inline_color(st.text_color), _inline_color(st.accent_color)
+    typewriter = ov.animation == "typewriter"
+    hidden, visible = _alpha_tags(st)
+    n_visible = sum(1 for ln in lay.lines for c, _ in ln.chars if not c.isspace())
+    reveal_ms = min(max(TYPEWRITER_MIN_MS, TYPEWRITER_CHAR_MS * n_visible), TYPEWRITER_MAX_MS, round(dur_ms * 0.6))
+    out: list[str] = []
+    accent_on = False
+    idx = 0
+    for li, ln in enumerate(lay.lines):
+        if li:
+            out.append("\\N")
+        for c, accent in ln.chars:
+            block = ""
+            if accent != accent_on:
+                block += f"\\c{accent_c if accent else text_c}"
+                accent_on = accent
+            if typewriter and not c.isspace():
+                t0 = round(reveal_ms * idx / max(1, n_visible))
+                block += f"{hidden}\\t({t0},{t0 + 1},{visible})"
+                idx += 1
+            out.append(f"{{{block}}}{_escape_char(c)}" if block else _escape_char(c))
+    return (f"Dialogue: {layer},{ass_time(ov.start)},{ass_time(ov.end)},{style_name},,0,0,0,,"
+            f"{{{''.join(tags)}}}{''.join(out)}")
+
+
+def compose_ass(track: SubtitleTrack | None, style: SubtitleStyle, overlays: Sequence[TextOverlay] | None,
+                width: int, height: int, fonts_dir: Path | str | None = None) -> str:
+    """One ASS script with the subtitles (styles ``Main``/``HBox``, layers 0-1) and the text overlays
+    (one style ``Ov<n>`` each, layers ≥ 10 so they are drawn above the subtitles)."""
+    if width <= 0 or height <= 0:
+        raise AppError(ErrorCode.VALIDATION, "Invalid subtitle canvas size")
+    styles, events = _subtitle_parts(track, style, width, height, fonts_dir)
+    k = width / 1080
+    for i, ov in enumerate(sorted(overlays or [], key=lambda o: (o.start, o.id)), start=1):
+        name = f"Ov{i}"
+        ev = overlay_event(ov, name, 10 + i, width, height)
+        if ev is None:
+            continue
+        styles.append(_overlay_style_line(name, ov.style, overlay_font_size(ov.style, width), k, fonts_dir))
+        events.append(ev)
     header = [
         "[Script Info]",
-        "; Generated by ClipStudio AI",
+        "; Generated by Clipper",
         "ScriptType: v4.00+",
         f"PlayResX: {width}",
         f"PlayResY: {height}",
@@ -401,7 +741,7 @@ def to_ass(track: SubtitleTrack, style: SubtitleStyle, width: int, height: int,
         "YCbCr Matrix: TV.709",
         "",
         "[V4+ Styles]",
-        f"Format: {fields}",
+        f"Format: {_STYLE_FIELDS}",
         *styles,
         "",
         "[Events]",
@@ -409,6 +749,36 @@ def to_ass(track: SubtitleTrack, style: SubtitleStyle, width: int, height: int,
         *events,
     ]
     return "\n".join(header) + "\n"
+
+
+@overload
+def to_ass(track: SubtitleTrack | None, style: SubtitleStyle, width: int, height: int,
+           fonts_dir: Path | str | None = None, *, overlays: Sequence[TextOverlay] | None = None) -> str: ...
+
+
+@overload
+def to_ass(track: SubtitleTrack | None, style: SubtitleStyle, overlays: Sequence[TextOverlay] | None,
+           width: int, height: int, fonts_dir: Path | str | None = None) -> str: ...
+
+
+def to_ass(track: SubtitleTrack | None, style: SubtitleStyle, *args: Any, **kwargs: Any) -> str:
+    """Advanced SubStation script sized for the output frame (PlayRes = output size).
+
+    Accepts the v1 form ``to_ass(track, style, width, height, fonts_dir=None, *, overlays=None)`` and the v2 form
+    ``to_ass(track, style, overlays, width, height, fonts_dir=None)``; both produce :func:`compose_ass`."""
+    params = list(args)
+    overlays: Sequence[TextOverlay] | None = kwargs.pop("overlays", None)
+    if params and (params[0] is None or isinstance(params[0], list | tuple)):
+        overlays = params.pop(0)
+    names = ["width", "height", "fonts_dir"]
+    values: dict[str, Any] = dict(zip(names, params, strict=False))
+    for key in names:
+        if key in kwargs:
+            values[key] = kwargs.pop(key)
+    if kwargs or "width" not in values or "height" not in values:
+        raise TypeError("to_ass(track, style, [overlays,] width, height, fonts_dir=None)")
+    return compose_ass(track, style, overlays, int(values["width"]), int(values["height"]),
+                       values.get("fonts_dir"))
 
 
 # --------------------------------------------------------------------------- SRT

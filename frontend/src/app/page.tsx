@@ -4,7 +4,8 @@ import { PageContainer } from "@/components/common";
 import { NewProjectPanel } from "@/components/dashboard/new-project-panel";
 import { RecentProjects } from "@/components/dashboard/recent-projects";
 
-export const metadata: Metadata = { title: "Dashboard" };
+// The root layout's title template only applies to child segments, so the dashboard spells it out.
+export const metadata: Metadata = { title: { absolute: "Dashboard · Clipper" } };
 
 export default function DashboardPage() {
   return (
@@ -13,7 +14,7 @@ export default function DashboardPage() {
         <header className="space-y-1.5">
           <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Turn long videos into shorts</h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
-            ClipStudio finds the best moments, reframes them vertically and adds animated subtitles — all on your Mac.
+            Clipper finds the best moments, reframes them vertically and adds animated subtitles — all on your Mac.
           </p>
         </header>
         <NewProjectPanel />

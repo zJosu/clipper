@@ -18,7 +18,14 @@ import type {
 import type { ClipDraftStore, DraftState } from "./draft-store";
 import type { PlayerController } from "./player-controller";
 
-export type InspectorTab = "clip" | "framing" | "subtitles" | "style" | "audio" | "export";
+export type InspectorTab = "clip" | "framing" | "subtitles" | "text" | "zoom" | "style" | "audio" | "publish" | "export";
+
+/** Element selected on the timeline / preview (Delete removes it). */
+export type Selection =
+  | { kind: "segment"; id: string }
+  | { kind: "overlay"; id: string }
+  | { kind: "zoom"; id: string }
+  | null;
 export type PreviewMode = "live" | "rendered";
 
 export interface SourceInfo {
@@ -60,6 +67,14 @@ export interface EditorUi {
   setPreviewMode: (m: PreviewMode) => void;
   reframeMemory: Partial<Record<ReframeMethod, ReframeMemory>>;
   rememberReframe: (method: ReframeMethod, memory: ReframeMemory) => void;
+  selection: Selection;
+  setSelection: (s: Selection) => void;
+  /** overlay whose text is being edited inline (timeline / preview) */
+  editingOverlayId: string | null;
+  setEditingOverlayId: (id: string | null) => void;
+  /** "Add fragment" dialog */
+  fragmentOpen: boolean;
+  setFragmentOpen: (open: boolean) => void;
 }
 
 export interface EditorContextValue {

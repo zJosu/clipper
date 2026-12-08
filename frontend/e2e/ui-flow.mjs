@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ClipStudio AI — real-browser end-to-end walk through the complete user flow.
+ * Clipper — real-browser end-to-end walk through the complete user flow (v1 + v2).
  *
  * Drives the system Google Chrome with Playwright against a REAL backend (FastAPI, FFmpeg, Whisper, Ollama) and a
  * running frontend. Nothing is mocked. Playwright is deliberately NOT a project dependency: install it in a throwaway
@@ -9,27 +9,52 @@
  *   mkdir -p /tmp/pw && (cd /tmp/pw && npm init -y >/dev/null && npm i playwright)
  *
  * The backend is spawned by this script (so the "backend down" scenario can stop and restart it) on BACKEND_PORT with
- * its own data dir; the frontend must already be running and built with NEXT_PUBLIC_API_URL pointing at it:
+ * its own data dir; the frontend must already be running as a PRODUCTION build with NEXT_PUBLIC_API_URL pointing at
+ * that port. Never use the default ports/data dir of a real installation (8000 / 3000 / <repo>/data):
  *
- *   cd frontend && NEXT_PUBLIC_API_URL=http://127.0.0.1:8100 npx next build && npx next start -p 3100
- *   PLAYWRIGHT_DIR=/tmp/pw node e2e/ui-flow.mjs --out /tmp/ui-e2e --source-video /path/to/tears_3min.mov \
- *       --second-video /path/to/bbb_1min.mov
+ *   cd frontend && NEXT_PUBLIC_API_URL=http://127.0.0.1:8700 npx next build && npx next start -p 3700
+ *   ffmpeg -f lavfi -i "color=c=0xFF00FF:s=360x120,format=rgb24,drawbox=x=40:y=35:w=280:h=50:color=white:t=fill,\
+ *       format=rgba,pad=400:160:20:20:color=black@0" -frames:v 1 assets/clipper-watermark.png      # real alpha
+ *   ffmpeg -f lavfi -i "color=c=0x0EA5E9:s=1080x1920,drawbox=x=140:y=760:w=800:h=400:color=white:t=fill" \
+ *       -frames:v 1 assets/clipper-intro.png
+ *   PLAYWRIGHT_DIR=/tmp/pw node e2e/ui-flow.mjs --frontend http://127.0.0.1:3700 --backend-port 8700 \
+ *       --data-dir <repo>/data/v2-verify --out /tmp/ui-e2e --source-video tears_3min.mov --second-video bbb_1min.mov \
+ *       --full-video test-media/tears_of_steel_720p.mov --assets-dir assets
  *
- * Options (all optional):
+ * Re-runnable: every run creates its own projects/templates (names carry the time); `--only` reuses the ids saved in
+ * <out>/state.json by earlier runs. A fresh data dir takes ~15 min (Whisper + Ollama on an M-series Mac).
+ *
+ * Options:
  *   --frontend URL        default http://127.0.0.1:3100
- *   --backend-port N      default 8100 (CORS must allow the frontend origin; see BACKEND_ENV below)
+ *   --backend-port N      default 8100 (CORS for the frontend origin is set by this script, see BACKEND_ENV)
  *   --data-dir DIR        default <repo>/data/ui-e2e
- *   --out DIR             screenshots + state.json + report.json (default ./ui-e2e-out)
+ *   --out DIR             screenshots (<out>/shots) + state.json + report.json + downloaded MP4s (default ./ui-e2e-out)
  *   --source-video FILE   dialogue video for the main project (e.g. a 3-minute slice of Tears of Steel)
  *   --second-video FILE   short video for the cancel / retry project (e.g. 1 minute of Big Buck Bunny)
+ *   --full-video FILE     long video for the source-range phase (the 12-minute Tears of Steel; 2 ranges are picked)
+ *   --assets-dir DIR      clipper-watermark.png (400×160, magenta, real alpha) + clipper-intro.png (blue 9:16 card)
  *   --only a,b,c          run only these phases (state from previous runs is reused through state.json)
  *   --external-backend    don't spawn the backend (the "backend down" phase is then skipped)
+ *   --headed              show the browser
  *
- * Phases: dashboard, import, processing, cancel_retry, results, source, editor, library, queue, settings,
- *         errors, youtube, mobile.
+ * Phases (in order):
+ *   v1: dashboard, import, processing, cancel_retry, results, source, editor (adapted to the v2 timeline),
+ *       library, queue, settings, errors, youtube, mobile (desktop 1440×900, mobile 390×844)
+ *   v2: branding    no old product name in visible text nor in the built HTML/JS/CSS; logo picker (4 variants)
+ *                   persists in AppSettings, swaps sidebar mark + favicon, survives reload and a fresh browser
+ *       ranges      range switch off by default; storyboard thumbnails; 2 ranges on a local upload; only those
+ *                   parts imported (source_ranges); cards show ORIGINAL-video timestamps
+ *       templates   create a brand template (watermark PNG + intro image uploaded through the UI), apply it to
+ *                   clips from the selection bar, live preview places the watermark like FFmpeg
+ *       editor_v2   split / delete (ripple) / reorder / fragment / transition / hook edit-AI-remove-undo / zoom
+ *                   at playhead + AI / undo-redo through autosaves / reload persistence / render preview (duration,
+ *                   watermark pixels) / live ≈ rendered screenshots / export 1080×1920 = intro + segments (ffprobe)
+ *       publish     generate (local LLM), edit + save, copy to clipboard, per-project job (keeps edited texts)
+ *       storyboard  YouTube storyboard + chapters strip (or graceful state), Add range, switch off clears
+ *       batch       3 URLs (2 valid YouTube + 1 unavailable) → error row, 2 projects queued, cancelled from /queue
  * Exit code is non-zero when any check fails or any unexpected console error / failed request was observed.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -47,6 +72,8 @@ const { values: args } = parseArgs({
     out: { type: "string", default: path.resolve("ui-e2e-out") },
     "source-video": { type: "string" },
     "second-video": { type: "string" },
+    "full-video": { type: "string" },
+    "assets-dir": { type: "string" },
     only: { type: "string" },
     "external-backend": { type: "boolean", default: false },
     headed: { type: "boolean", default: false },
@@ -65,12 +92,19 @@ const saveState = () => writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)
 
 const PHASES = [
   "dashboard",
+  "branding",
   "import",
   "processing",
   "cancel_retry",
   "results",
   "source",
   "editor",
+  "ranges",
+  "templates",
+  "editor_v2",
+  "publish",
+  "storyboard",
+  "batch",
   "library",
   "queue",
   "settings",
@@ -372,6 +406,11 @@ phases.import = async () => {
   const values = [...seen].sort((a, b) => a - b);
   check(values.length >= 4 && values.at(-1) > values[0], "real upload progress observed", values.join(","));
 
+  // v2: the optional range picker is offered but OFF by default (the normal flow stays unchanged).
+  const rangeSwitch = page.getByRole("switch", { name: /Process only part of the video/ });
+  await rangeSwitch.waitFor();
+  check((await rangeSwitch.getAttribute("aria-checked")) === "false" && (await page.getByRole("group", { name: /Video timeline/ }).count()) === 0, "range selection offered, off by default");
+
   // Rights confirmation: required, Generate stays disabled until the declaration is complete.
   const confirm = page.getByRole("checkbox", { name: /I own this content or have permission/ });
   await confirm.waitFor();
@@ -398,6 +437,7 @@ phases.import = async () => {
   check(project.instructions === "Encuentra los momentos más dramáticos y sorprendentes", "instructions stored", project.instructions);
   check(project.settings.clip_count === 3 && project.settings.subtitle_style.preset === "karaoke_violet", "advanced settings stored", JSON.stringify({ c: project.settings.clip_count, s: project.settings.subtitle_style.preset }));
   check(project.rights_confirmation?.basis === "creative_commons", "rights confirmation stored", project.rights_confirmation?.basis);
+  check((project.settings.ranges ?? []).length === 0 && (project.source_ranges ?? []).length <= 1, "no ranges: whole video processed", JSON.stringify(project.settings.ranges));
   await page.context().close();
 };
 
@@ -748,9 +788,10 @@ phases.editor = async () => {
     await waitFor(async () => /saved/i.test(await status.innerText()) && !/Unsaved/i.test(await status.innerText()), { label: `autosave (${label})`, timeout: 20_000 });
   };
 
-  // drag start / end handles on the waveform timeline
-  const startH = page.getByLabel("Drag to move the clip start");
-  const endH = page.getByLabel("Drag to move the clip end");
+  // drag the trim handles of the (single) segment on the video track
+  const startH = page.getByLabel("Trim the start of segment 1");
+  const endH = page.getByLabel("Trim the end of segment 1");
+  await page.locator("[data-segment-id]").first().hover();
   const drag = async (loc, dx, dy = 0) => {
     const b = await loc.boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
@@ -760,6 +801,7 @@ phases.editor = async () => {
   };
   const c0 = await api(`/api/clips/${target.id}`);
   await drag(startH, 40);
+  await page.locator("[data-segment-id]").first().hover();
   await drag(endH, -40);
   await page.waitForTimeout(300);
   check(/Unsaved|Saving/i.test(await status.innerText()), "autosave indicator reacts to edits", await status.innerText());
@@ -811,11 +853,15 @@ phases.editor = async () => {
   check(c4.subtitle_style.preset === "boxed" && c4.subtitle_style.text_color.toUpperCase() === "#FDE047", "style preset + colour persisted", `${c4.subtitle_style.preset} ${c4.subtitle_style.text_color}`);
   await shot(page, "18-editor-style");
 
-  // seek to the first caption so both previews show subtitles, then render
-  const cueStart = c4.subtitle_track?.cues?.[0]?.start ?? c4.start + 1;
-  // the source player is the master clock: the live and rendered previews follow it
-  const master = page.locator('video[aria-label="Source video"]');
-  await master.evaluate((v, t) => (v.currentTime = t), Math.min(c4.end - 0.5, Math.max(c4.start + 0.5, cueStart + 0.3)));
+  // the OUTPUT timeline is the master clock (v2): seek by clicking the video track; both previews follow it
+  const seekOut = async (t) => {
+    const seg = page.locator("[data-segment-id]").first();
+    const b = await seg.boundingBox();
+    await page.mouse.click(b.x + (b.width * t) / c4.duration, b.y + b.height * 0.7);
+    await page.keyboard.press("Escape");
+  };
+  const cueStart = c4.subtitle_track?.cues?.[0]?.start ?? 1;
+  await seekOut(Math.min(c4.duration - 0.5, Math.max(0.5, cueStart + 0.3)));
   const previewResp = page.waitForResponse((r) => r.url().endsWith(`/api/clips/${target.id}/preview`) && r.request().method() === "POST");
   await page.getByRole("button", { name: /Render preview/ }).first().click();
   const pj = await (await previewResp).json();
@@ -828,12 +874,12 @@ phases.editor = async () => {
   await rendered.waitFor({ timeout: 20_000 });
   await waitFor(async () => (await videoState(rendered)).ready >= 2, { label: "rendered preview loaded" });
   // compare live vs rendered at the same paused time
-  const tSeek = Math.min(c4.end - 1, c4.start + 2.2);
+  const tSeek = Math.min(c4.duration - 1, 2.2);
   const box2 = await previewSection.boundingBox();
-  const frameBox = await page.locator('section[aria-label="Vertical preview"] .rounded-lg.shadow-2xl').boundingBox();
+  const frameBox = await page.locator("[data-live-preview]").boundingBox();
   const preview = page.getByRole("radiogroup", { name: "Preview mode" });
   await preview.getByRole("radio", { name: "Live" }).click();
-  await master.evaluate((v, t) => (v.currentTime = t), tSeek);
+  await seekOut(tSeek);
   await page.waitForTimeout(1200);
   const liveShot = await shot(page, "19-preview-live", { clip: frameBox ?? box2 });
   await preview.getByRole("radio", { name: "Rendered" }).click();
@@ -841,8 +887,27 @@ phases.editor = async () => {
   const rvs = await videoState(rendered);
   const lvs = await videoState(live);
   const renderedShot = await shot(page, "20-preview-rendered", { clip: frameBox ?? box2 });
-  const diff = await imageDiff(page, liveShot, renderedShot);
-  check(diff < 30, "rendered preview matches the live preview framing", `mean abs diff ${diff.toFixed(1)} (source t=${lvs.t.toFixed(2)}, rendered t=${rvs.t.toFixed(2)}, clip start ${c4.start.toFixed(2)})`);
+  const project = await api(`/api/projects/${id}`);
+  const fps = project.media_info.fps;
+  check(Math.abs(lvs.t - c4.start - rvs.t) <= 1 / fps, "live and rendered clocks agree within one source frame");
+  let diff = await imageDiff(page, liveShot, renderedShot);
+  // A cut between source frames can put the browser and FFmpeg on adjacent pictures at the same timestamp.
+  // Compare only those immediate neighbours, keeping the same pixel tolerance and the independent clock check.
+  if (diff >= 30) {
+    for (const offset of [-1, 1]) {
+      await rendered.evaluate(async (video, time) => {
+        const ready = new Promise((resolve) => video.addEventListener("seeked", resolve, { once: true }));
+        video.currentTime = time;
+        await ready;
+      }, rvs.t + offset / (c4.export_settings.fps ?? fps));
+      const adjacent = await page.screenshot({ clip: frameBox ?? box2 });
+      const file = path.join(OUT, `preview-adjacent-${offset}.png`);
+      writeFileSync(file, adjacent);
+      diff = Math.min(diff, await imageDiff(page, liveShot, file));
+      if (diff < 30) break;
+    }
+  }
+  check(diff < 30, "rendered preview matches the live preview framing", `mean abs diff ${diff.toFixed(1)} (live source t=${lvs.t.toFixed(2)}, rendered t=${rvs.t.toFixed(2)}, clip start ${c4.start.toFixed(2)})`);
 
   // review + export
   await page.getByRole("tab", { name: "Export" }).click();
@@ -1125,6 +1190,745 @@ phases.mobile = async () => {
   await visit("/queue", "queue", () => page.getByRole("tablist", { name: "Filter jobs" }).waitFor());
   await visit("/settings", "settings", () => page.getByText("FFmpeg").first().waitFor());
   await visit("/projects", "projects", () => page.locator("a[href^='/projects/']").first().waitFor());
+  // v2 screens
+  await visit("/templates", "templates", () => page.getByRole("heading", { name: "Brand templates" }).first().waitFor());
+  if (state.template) await visit(`/templates/${state.template}`, "template-editor", () => page.getByRole("heading", { name: "Watermark", exact: true }).waitFor());
+  if (state.rangedProject) {
+    await visit(`/projects/${state.rangedProject}`, "ranged-results", () => page.locator("article").first().waitFor());
+    const first = (await api(`/api/projects/${state.rangedProject}/clips?sort=relevance`))[0];
+    await page.getByRole("button", { name: `More actions for ${first.title}` }).click();
+    await page.getByRole("menuitem", { name: /Publish texts/ }).click();
+    await page.getByRole("dialog").filter({ hasText: "Publish texts" }).waitFor();
+    await assertNoHorizontalOverflow(page, "publish dialog mobile");
+    await shot(page, "m-publish-texts");
+    await page.keyboard.press("Escape");
+  }
+  if (state.editorV2Clip) await visit(`/projects/${state.rangedProject}/clips/${state.editorV2Clip}`, "editor-v2", () => page.locator("[data-segment-id]").first().waitFor());
+  await visit("/", "dashboard-batch", async () => {
+    await page.getByRole("tab", { name: /Multiple URLs/ }).click();
+    await page.getByRole("textbox", { name: /Video URLs/ }).waitFor();
+  });
+  await visit("/settings", "settings-appearance", async () => {
+    await page.getByRole("radiogroup", { name: "Logo" }).scrollIntoViewIfNeeded();
+  });
+  await page.context().close();
+};
+
+// ============================================================================================== v2 helpers
+const FFMPEG = existsSync("/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg") ? "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg" : "ffmpeg";
+const FFPROBE = existsSync("/opt/homebrew/opt/ffmpeg-full/bin/ffprobe") ? "/opt/homebrew/opt/ffmpeg-full/bin/ffprobe" : "ffprobe";
+
+function probeFile(file) {
+  const out = execFileSync(FFPROBE, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:format=duration", "-of", "json", file]);
+  return JSON.parse(out.toString());
+}
+
+/** Raw RGB24 pixels of one frame (optionally cropped: {x, y, w, h} in pixels of the decoded frame). */
+function frameRGB(file, t, crop) {
+  const vf = crop ? [`crop=${crop.w}:${crop.h}:${crop.x}:${crop.y}`] : [];
+  return execFileSync(
+    FFMPEG,
+    ["-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", ...(vf.length ? ["-vf", vf.join(",")] : []), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
+}
+
+function meanRGB(buf) {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  const n = buf.length / 3;
+  for (let i = 0; i < buf.length; i += 3) {
+    r += buf[i];
+    g += buf[i + 1];
+    b += buf[i + 2];
+  }
+  return [r / n, g / n, b / n].map((v) => Math.round(v));
+}
+
+/** Fraction of pixels that are clearly magenta (the test watermark colour, #FF00FF at ≥ 0.85 opacity). */
+function magentaFraction(buf) {
+  let hit = 0;
+  for (let i = 0; i < buf.length; i += 3) if (buf[i] > 170 && buf[i + 2] > 170 && buf[i + 1] < 110) hit++;
+  return hit / (buf.length / 3);
+}
+
+async function download(url, file) {
+  const res = await fetch(url.startsWith("http") ? url : `${API}${url}`);
+  if (!res.ok) throw new Error(`GET ${url} → ${res.status}`);
+  writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+  return file;
+}
+
+const jsonInit = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const segTotal = (segs) => segs.reduce((a, s) => a + (s.end - s.start), 0);
+const parseClock = (s) => {
+  const m = String(s).trim().match(/^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/);
+  return m ? (Number(m[1] ?? 0) * 60 + Number(m[2])) * 60 + Number(m[3]) : NaN;
+};
+
+/** Text of every document, script and stylesheet the page loaded (to grep the BUILT output for old names). */
+async function loadedSources(page) {
+  const urls = await page.evaluate(() => [
+    location.href,
+    ...[...document.querySelectorAll("script[src]")].map((s) => s.src),
+    ...[...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href),
+    ...performance.getEntriesByType("resource").map((e) => e.name).filter((u) => /\/_next\/static\/.*\.(js|css)$/.test(u)),
+  ]);
+  const unique = [...new Set(urls)].filter((u) => u.startsWith(FRONTEND));
+  const out = [];
+  for (const u of unique) out.push({ url: u, text: await (await fetch(u)).text() });
+  return out;
+}
+
+/** Old product name anywhere in visible text or the built assets (the two legacy localStorage keys are migrated). */
+const OLD_NAME = /clip[\s_-]?studio/gi;
+const LEGACY_KEYS = new Set(["clipstudio-theme", "clipstudio-sidebar"]);
+
+// ============================================================================================== branding
+phases.branding = async () => {
+  const page = await newPage();
+  await goto(page, "/");
+  await page.getByRole("heading", { name: "New project" }).waitFor();
+  check(/Clipper/.test(await page.title()), "document title says Clipper", await page.title());
+  const hits = [];
+  for (const p of ["/", "/settings", "/templates", "/library", "/queue", "/projects"]) {
+    await goto(page, p);
+    await page.waitForLoadState("networkidle").catch(() => {});
+    const visible = await page.evaluate(() => `${document.title}\n${document.body.innerText}`);
+    if (OLD_NAME.test(visible)) hits.push(`${p}: visible text`);
+    OLD_NAME.lastIndex = 0;
+    for (const { url, text } of await loadedSources(page)) {
+      for (const m of text.matchAll(OLD_NAME)) {
+        const around = text.slice(m.index, m.index + 20).toLowerCase();
+        if (![...LEGACY_KEYS].some((k) => around.startsWith(k))) hits.push(`${url.replace(FRONTEND, "")}: …${text.slice(Math.max(0, m.index - 30), m.index + 30)}…`);
+      }
+    }
+  }
+  check(hits.length === 0, "no old product name in the UI or the built JS/CSS/HTML", hits.slice(0, 5).join(" | "));
+  check(await page.getByText("Clipper", { exact: true }).first().isVisible(), "sidebar wordmark reads Clipper");
+  check(await page.getByRole("link", { name: /Brand templates/ }).first().isVisible(), "Brand templates in the navigation");
+
+  // ---- logo picker: every variant persists (AppSettings.logo_variant), swaps the sidebar mark and the favicon
+  await goto(page, "/settings");
+  const picker = page.getByRole("radiogroup", { name: "Logo" });
+  await picker.waitFor();
+  const original = (await api("/api/settings")).logo_variant ?? "a";
+  const favicon = () => page.evaluate(() => [...document.querySelectorAll('link[rel~="icon"]')].at(-1)?.getAttribute("href") ?? "");
+  const shownMark = () =>
+    page.evaluate(() => {
+      const el = [...document.querySelectorAll("aside .clipper-logo, header .clipper-logo")].find((e) => getComputedStyle(e).display !== "none");
+      return el?.getAttribute("data-variant") ?? null;
+    });
+  const favicons = new Map();
+  for (const [v, name] of [["a", "Cut"], ["b", "Monogram"], ["c", "Reframe"], ["d", "Clip frame"]]) {
+    await picker.getByRole("radio", { name: new RegExp(`^${name}|\\b${name}\\b`) }).click();
+    await waitFor(async () => (await api("/api/settings")).logo_variant === v, { label: `logo ${v} saved`, timeout: 10_000 });
+    // no attribute = the default variant "a"
+    await waitFor(async () => ((await page.evaluate(() => document.documentElement.getAttribute("data-logo"))) ?? "a") === v, { label: `data-logo=${v}` });
+    const fav = await favicon();
+    favicons.set(v, fav);
+    check(fav.startsWith("data:image/svg+xml"), `favicon swapped to variant ${v}`, fav.slice(0, 40));
+    check((await shownMark()) === v, `sidebar shows logo ${v} (${name})`, await shownMark());
+    await shot(page, `logo-${v}-${name.toLowerCase().replace(/\s+/g, "-")}`, { clip: { x: 0, y: 0, width: 1440, height: 640 } });
+  }
+  check(new Set(favicons.values()).size === 4, "the 4 favicons are distinct");
+  // the favicons themselves (as the browser tab draws them) at 16 / 32 / 64 px
+  const favPage = await browser.newPage({ viewport: { width: 520, height: 300 } });
+  await favPage.setContent(
+    `<body style="margin:0;background:#202124;color:#ddd;font:13px system-ui;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:20px">${[...favicons]
+      .map(([v, href]) => `<div style="display:flex;flex-direction:column;align-items:center;gap:10px"><b>${v}</b><img src="${href}" width="64" height="64"><img src="${href}" width="32" height="32"><img src="${href}" width="16" height="16"></div>`)
+      .join("")}</body>`,
+  );
+  await favPage.screenshot({ path: path.join(SHOTS, "logo-favicons.png") });
+  await favPage.close();
+  // persisted across a reload (no flash: the inline script sets data-logo before hydration)
+  await page.reload({ waitUntil: "domcontentloaded" });
+  check((await page.evaluate(() => document.documentElement.getAttribute("data-logo"))) === "d", "logo choice survives a reload (first paint)");
+  await picker.waitFor();
+  check((await picker.getByRole("radio", { name: /Clip frame/ }).getAttribute("aria-checked")) === "true", "picker shows the saved logo after reload");
+  await waitFor(async () => (await favicon()) === favicons.get("d"), { label: "favicon after reload" });
+  check(true, "favicon restored after reload");
+  // a fresh context (empty localStorage) gets the logo from the backend settings
+  const fresh = await newPage();
+  await goto(fresh, "/");
+  await waitFor(async () => (await fresh.evaluate(() => document.documentElement.getAttribute("data-logo"))) === "d", { label: "logo in a fresh browser" });
+  check(true, "a fresh browser picks up the saved logo from the backend");
+  await fresh.context().close();
+  // restore the original choice
+  await api("/api/settings", jsonInit("PUT", { ...(await api("/api/settings")), logo_variant: original })).catch(async () => {
+    await picker.getByRole("radio").nth(["a", "b", "c", "d"].indexOf(original)).click();
+  });
+  await page.context().close();
+};
+
+// ============================================================================================== ranges
+phases.ranges = async () => {
+  const video = args["full-video"];
+  if (!video || !existsSync(video)) throw new Error("--full-video is required for the ranges phase");
+  const page = await newPage();
+  await goto(page, "/");
+  await page.getByRole("heading", { name: "New project" }).waitFor();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: /Drop a video file here or browse/ }).click();
+  await (await chooser).setFiles(video);
+  await waitFor(async () => (await page.getByRole("button", { name: "Remove file" }).count()) > 0, { label: "full upload done", timeout: 5 * 60_000 });
+  const toggle = page.getByRole("switch", { name: /Process only part of the video/ });
+  await toggle.waitFor();
+  check((await toggle.getAttribute("aria-checked")) === "false", "range selection is off by default");
+  await toggle.click();
+  const track = page.getByRole("group", { name: /Video timeline/ });
+  await track.waitFor();
+  // storyboard thumbnails (local upload: FFmpeg) or a graceful "no thumbnails" state
+  const thumbs = track.locator("img");
+  const sb = await waitFor(
+    async () => {
+      if ((await thumbs.count()) > 0) return "thumbs";
+      if (await page.getByText(/Thumbnails unavailable/).isVisible().catch(() => false)) return "unavailable";
+      if (await track.getByText("No thumbnails").isVisible().catch(() => false)) return "none";
+      return false;
+    },
+    { timeout: 120_000, label: "storyboard" },
+  );
+  if (sb === "thumbs") {
+    await waitFor(async () => (await thumbs.evaluateAll((els) => els.filter((i) => i.complete && i.naturalWidth > 0).length)) === (await thumbs.count()), { label: "thumbnails loaded" });
+    check(true, "storyboard thumbnails shown", `${await thumbs.count()} frames`);
+  } else check(true, "storyboard: graceful no-thumbnails state", sb);
+  // hover scrub shows a frame + time
+  const tb = await track.boundingBox();
+  await page.mouse.move(tb.x + tb.width * 0.3, tb.y + tb.height / 2);
+  await page.waitForTimeout(250);
+  await shot(page, "r1-range-picker-hover");
+  // drag on the timeline to create a range, then a second one
+  const dragRange = async (f0, f1) => {
+    await page.mouse.move(tb.x + tb.width * f0, tb.y + tb.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(tb.x + tb.width * (f0 + ((f1 - f0) * i) / 10), tb.y + tb.height / 2);
+    await page.mouse.up();
+  };
+  await dragRange(0.08, 0.17);
+  await dragRange(0.5, 0.6);
+  const rows = page.getByRole("list", { name: "Selected ranges" }).getByRole("listitem");
+  await waitFor(async () => (await rows.count()) === 2, { label: "two ranges from dragging" });
+  check(true, "dragging on the timeline creates ranges");
+  // exact values through the inputs (original video time)
+  const setTime = async (label, value) => {
+    const input = page.getByRole("textbox", { name: label });
+    await input.fill(value);
+    await input.press("Enter");
+    await page.waitForTimeout(150);
+  };
+  await setTime("Range 1 start time", "01:10");
+  await setTime("Range 1 end time", "02:10");
+  await setTime("Range 2 start time", "06:30");
+  await setTime("Range 2 end time", "07:30");
+  const summary = await page.getByText(/selected of/).innerText();
+  check(/02:00\s+selected of\s+12:1\d in 2 ranges/.test(summary) && /saves ~\d+% processing/.test(summary), "selection summary (total + saving)", summary);
+  await shot(page, "r2-two-ranges", { fullPage: true });
+  await page.getByRole("checkbox", { name: /I own this content or have permission/ }).check();
+  await page.getByRole("radio", { name: /Creative Commons/ }).click();
+  await page.getByLabel(/^Note/).fill("Tears of Steel (CC BY 3.0) — Blender Foundation, mango.blender.org");
+  await page.getByRole("button", { name: /Advanced settings/ }).click();
+  await page.getByRole("radiogroup", { name: "Number of clips" }).getByRole("radio", { name: "3" }).click();
+  await generateBtn(page).click();
+  const id = await projectIdFromUrl(page);
+  state.rangedProject = id;
+  saveState();
+  const project = await api(`/api/projects/${id}`);
+  check(JSON.stringify(project.settings.ranges) === JSON.stringify([{ start: 70, end: 130 }, { start: 390, end: 450 }]), "ranges stored (original time)", JSON.stringify(project.settings.ranges));
+  // processing view notes that only the ranges are imported
+  await page.getByText(/Only the 2 selected ranges/).first().waitFor({ timeout: 30_000 });
+  check(true, "processing view explains that only the ranges are imported");
+  await shot(page, "r3-ranged-processing");
+  await page.getByRole("tab", { name: /Clips/ }).waitFor({ timeout: 15 * 60_000 });
+  const done = await api(`/api/projects/${id}`);
+  const maps = done.source_ranges ?? [];
+  check(maps.length === 2 && Math.abs(maps[0].orig_start - 70) < 0.5 && Math.abs(maps[1].orig_start - 390) < 0.5, "source_ranges measured for the 2 pieces", JSON.stringify(maps.map((m) => [m.work_start, m.orig_start, m.duration ?? m.work_end])));
+  const media = done.media_info ?? done.source?.media_info;
+  if (media?.duration) check(media.duration < 125, "only the selected parts were imported (work media ≈ 2 min)", media.duration);
+  // cards show ORIGINAL timestamps (inside 01:10–02:10 or 06:30–07:30), not work time
+  const cards = page.locator("article");
+  await cards.first().waitFor();
+  const stamps = await page.locator('article [title^="Time in the original video"]').allInnerTexts();
+  const clips = await api(`/api/projects/${id}/clips`);
+  check(stamps.length === clips.length && stamps.length > 0, "every card shows an original-video timestamp", stamps.join(" | "));
+  const inRanges = (t) => (t >= 69 && t <= 131) || (t >= 389 && t <= 451);
+  const parsed = stamps.map((s) => s.split("–").map((x) => parseClock(x.replace(/\s/g, ""))));
+  check(parsed.every(([a, b]) => inRanges(a) && inRanges(b)), "card timestamps lie inside the selected ranges", JSON.stringify(parsed));
+  check(clips.some((c) => c.start < 69), "API clip times are in work time (proves the cards translate them)", clips.map((c) => c.start.toFixed(1)).join(","));
+  await page.waitForTimeout(600);
+  await shot(page, "r4-ranged-results");
+  await page.context().close();
+};
+
+// ============================================================================================== templates
+phases.templates = async () => {
+  const dir = args["assets-dir"];
+  const wm = dir && path.join(dir, "clipper-watermark.png");
+  const intro = dir && path.join(dir, "clipper-intro.png");
+  if (!wm || !existsSync(wm) || !existsSync(intro)) throw new Error("--assets-dir with clipper-watermark.png and clipper-intro.png is required");
+  const page = await newPage();
+  await goto(page, "/templates");
+  await page.getByRole("heading", { name: "Brand templates" }).first().waitFor();
+  await page.waitForTimeout(500);
+  await shot(page, "t1-templates-list");
+  await page.getByRole("link", { name: /New template/ }).first().click();
+  await page.waitForURL(/\/templates\/new$/);
+  const name = `Clipper brand ${new Date().toISOString().slice(11, 19)}`;
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  const card = (title) => page.locator("section").filter({ has: page.getByRole("heading", { name: title, exact: true }) }).last();
+  // watermark upload (real PUT /api/assets with progress)
+  const wmCard = card("Watermark");
+  await wmCard.locator('input[type="file"]').setInputFiles(wm);
+  await wmCard.getByText(/Image · 400×160/).waitFor({ timeout: 30_000 });
+  check(true, "watermark PNG uploaded and selected");
+  await wmCard.getByRole("radio", { name: "Top right" }).waitFor();
+  check((await wmCard.getByRole("radio", { name: "Top right" }).getAttribute("aria-checked")) === "true", "watermark defaults to top right");
+  // intro image
+  const introCard = card("Intro & outro");
+  await introCard.locator('input[type="file"]').first().setInputFiles(intro);
+  await introCard.getByText(/Image · 1080×1920/).first().waitFor({ timeout: 30_000 });
+  check(true, "intro image uploaded and selected");
+  const preview = page.getByRole("img", { name: /Preview of the .* style/ });
+  check(await preview.locator("img").count() >= 1, "template preview draws the watermark");
+  await page.waitForTimeout(400);
+  await shot(page, "t2-template-editor", { fullPage: true });
+  await page.getByRole("button", { name: "Create template" }).click();
+  const tpl = await waitFor(async () => (await api("/api/templates")).find((t) => t.name === name), { label: "template created" });
+  check(!!tpl.watermark?.asset_id && tpl.watermark.position === "top_right" && !!tpl.intro?.asset_id && tpl.intro.duration === 2, "template stored with watermark + intro", JSON.stringify({ wm: tpl.watermark, intro: tpl.intro }));
+  state.template = tpl.id;
+  saveState();
+  await goto(page, "/templates");
+  await page.getByText(name).first().waitFor();
+  await page.waitForTimeout(400);
+  await shot(page, "t3-templates-list-filled");
+
+  // apply to two clips of the ranged project from the results selection bar
+  const pid = state.rangedProject ?? state.mainProject;
+  const clips = await api(`/api/projects/${pid}/clips?sort=relevance`);
+  await goto(page, `/projects/${pid}`);
+  await page.locator("article").first().waitFor();
+  const targets = clips.slice(0, Math.min(2, clips.length));
+  for (const c of targets) await page.getByRole("checkbox", { name: `Select ${c.title}` }).check();
+  const bar = page.getByRole("toolbar", { name: "Selected clips actions" });
+  await bar.getByRole("button", { name: /Apply template/ }).click();
+  await page.getByRole("menuitem", { name: new RegExp(name) }).click();
+  await waitFor(async () => {
+    const cs = await api(`/api/projects/${pid}/clips`);
+    return targets.every((t) => cs.find((c) => c.id === t.id)?.template_id === tpl.id);
+  }, { label: "template applied" });
+  check(true, `template applied to ${targets.length} clips from the selection bar`);
+  state.templateClip = targets[0].id;
+  saveState();
+  await shot(page, "t4-template-applied");
+  // the editor's live preview shows the watermark where FFmpeg will burn it
+  await goto(page, `/projects/${pid}/clips/${targets[0].id}`);
+  const wmLayer = page.locator("[data-live-preview] [data-watermark-layer]");
+  await wmLayer.waitFor({ timeout: 30_000 });
+  const lb = await page.locator("[data-live-preview]").boundingBox();
+  const wb = await wmLayer.boundingBox();
+  const rel = { x: (wb.x - lb.x) / lb.width, y: (wb.y - lb.y) / lb.height, w: wb.width / lb.width };
+  check(Math.abs(rel.w - 0.18) < 0.01 && Math.abs(rel.x - (1 - 0.04 - 0.18)) < 0.01 && Math.abs(rel.y - (0.04 * lb.width) / lb.height) < 0.01, "live preview places the watermark like the renderer (top right, 18 % wide, 4 % margin)", JSON.stringify(rel));
+  await page.context().close();
+};
+
+// ============================================================================================== editor v2
+phases.editor_v2 = async () => {
+  const pid = state.rangedProject ?? state.mainProject;
+  const clipId = state.templateClip ?? (await api(`/api/projects/${pid}/clips?sort=relevance`))[0].id;
+  state.editorV2Clip = clipId;
+  saveState();
+  const page = await newPage();
+  const patches = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && r.url().endsWith(`/api/clips/${clipId}`)) patches.push(JSON.parse(r.postData() ?? "{}"));
+  });
+  await goto(page, `/projects/${pid}/clips/${clipId}`);
+  const segs = page.locator("[data-segment-id]");
+  await segs.first().waitFor({ timeout: 60_000 });
+  await page.waitForTimeout(1200);
+  const segIds = () => segs.evaluateAll((els) => els.map((e) => e.getAttribute("data-segment-id")));
+  const outTime = async () => parseClock(await page.getByTestId("time-display").locator("span").first().innerText());
+  const total = async () => parseClock((await page.getByTestId("time-display").locator("span").nth(1).innerText()).replace("/", ""));
+  const clickSegAt = async (i, frac) => {
+    const b = await segs.nth(i).boundingBox();
+    await page.mouse.click(b.x + b.width * frac, b.y + b.height * 0.7);
+  };
+  const status = page.locator("header [role=status]");
+  const saved = async (label) =>
+    waitFor(async () => /saved/i.test(await status.innerText()) && !/Unsaved|Saving/i.test(await status.innerText()), { label: `autosave (${label})`, timeout: 20_000 });
+  const initial = await api(`/api/clips/${clipId}`);
+  // reset to one segment (the AI may have produced several from silences): makes the run deterministic
+  if (initial.segments.length !== 1 || initial.overlays.length || initial.zooms.length) {
+    const s0 = initial.segments[0];
+    await api(`/api/clips/${clipId}`, jsonInit("PATCH", { segments: [{ ...s0, end: Math.min(s0.start + 18, initial.segments.at(-1).end) }], overlays: [], zooms: [] }));
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await segs.first().waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(1200);
+  }
+  const T0 = await total();
+  check((await segs.count()) === 1, "editor loads the clip as one segment", `total ${T0}s`);
+  await shot(page, "e2-editor-v2");
+
+  // ---- split (S) twice, delete the middle (ripple), drag to reorder
+  await clickSegAt(0, 0.33);
+  await page.keyboard.press("s");
+  await page.waitForTimeout(200);
+  await clickSegAt(1, 0.5);
+  await page.keyboard.press("s");
+  await page.waitForTimeout(200);
+  check((await segs.count()) === 3 && Math.abs((await total()) - T0) < 0.02, "split twice with S keeps the duration", `${await segs.count()} segments, ${await total()} s`);
+  const three = await segIds();
+  await clickSegAt(1, 0.5);
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(200);
+  const two = await segIds();
+  const T1 = await total();
+  check(two.length === 2 && two[0] === three[0] && two[1] === three[2] && T1 < T0 - 1, "delete the middle segment (ripple)", `${T0} → ${T1} s`);
+  {
+    const b1 = await segs.nth(0).boundingBox();
+    const b2 = await segs.nth(1).boundingBox();
+    await page.mouse.move(b2.x + b2.width / 2, b2.y + b2.height / 2);
+    await page.mouse.down();
+    for (let k = 1; k <= 12; k++) await page.mouse.move(b2.x + b2.width / 2 - ((b2.x + b2.width / 2 - (b1.x + 4)) * k) / 12, b2.y + b2.height / 2);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+  }
+  const reordered = await segIds();
+  check(reordered[0] === two[1] && reordered[1] === two[0], "drag a segment to reorder", reordered.join(","));
+  await shot(page, "e3-cuts-reordered");
+
+  // ---- add a fragment from a transcript sentence (F), at the end
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("f");
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  await dialog.getByRole("list", { name: "Transcript sentences" }).getByRole("button").nth(2).click();
+  await dialog.getByText("At the end").click();
+  await page.waitForTimeout(300);
+  await shot(page, "e4-fragment-dialog");
+  await dialog.getByRole("button", { name: "Add fragment" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForTimeout(200);
+  check((await segs.count()) === 3, "add a fragment from a transcript sentence", `total ${await total()} s`);
+
+  // ---- transition on the first cut
+  await page.locator('[data-transition-index="1"]').click();
+  await page.getByRole("radiogroup", { name: "Transition type" }).getByRole("radio", { name: /Fade to black/ }).click();
+  await page.waitForTimeout(250);
+  await shot(page, "e5-transition-popover");
+  await page.keyboard.press("Escape");
+  check(/Fade to black/.test((await page.locator('[data-transition-index="1"]').getAttribute("aria-label")) ?? ""), "transition chosen from the cut chip");
+  await saved("cuts");
+
+  // ---- hook text: add, edit, AI suggest, remove, undo
+  await page.getByRole("tab", { name: "Text" }).click();
+  await page.getByRole("button", { name: /^Hook$/ }).first().click();
+  const texts = page.getByRole("list", { name: "Texts" }).getByRole("listitem");
+  await waitFor(async () => (await texts.count()) === 1, { label: "hook added" });
+  const area = page.getByRole("tabpanel").locator("textarea").first();
+  await area.fill("Nobody saw *this* coming");
+  await area.press("Tab");
+  await saved("hook text");
+  let srv = await api(`/api/clips/${clipId}`);
+  check(srv.overlays.length === 1 && srv.overlays[0].kind === "hook" && srv.overlays[0].text === "Nobody saw *this* coming" && srv.overlays[0].start === 0, "hook text edited and saved", JSON.stringify(srv.overlays.map((o) => [o.kind, o.text, o.start, o.end])));
+  await page.waitForTimeout(300);
+  await shot(page, "e6-hook-edited");
+  await page.getByRole("button", { name: /Generate hook with AI/ }).click();
+  const sugg = page.getByRole("list", { name: "Hook suggestions" });
+  await sugg.waitFor({ timeout: 180_000 });
+  const aiText = (await sugg.getByRole("listitem").first().locator("span").first().innerText()).trim();
+  await sugg.getByRole("listitem").first().getByRole("button").click();
+  await saved("ai hook");
+  srv = await api(`/api/clips/${clipId}`);
+  check(srv.overlays.length === 1 && srv.overlays[0].origin === "ai" && srv.overlays[0].text === aiText && aiText.split(/\s+/).length <= 8, "AI hook suggestion replaces the hook (≤ 8 words)", JSON.stringify(aiText));
+  await shot(page, "e7-ai-hook");
+  await page.getByRole("button", { name: /Remove AI hook/ }).click();
+  await saved("hook removed");
+  check((await api(`/api/clips/${clipId}`)).overlays.length === 0, "remove the AI hook");
+  await page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await page.keyboard.press("Meta+z");
+  await saved("undo remove");
+  check((await api(`/api/clips/${clipId}`)).overlays.length === 1, "undo (⌘Z) brings the hook back");
+
+  // ---- zooms: at the playhead + AI suggestions
+  await page.getByRole("tab", { name: "Zoom" }).click();
+  await clickSegAt(0, 0.4);
+  await page.getByRole("button", { name: /At playhead/ }).click();
+  const zooms = page.getByRole("list", { name: "Zooms" });
+  await waitFor(async () => (await zooms.getByRole("listitem").count()) === 1, { label: "zoom added" });
+  check(true, "add a zoom at the playhead");
+  await page.getByRole("button", { name: /Suggest zooms with AI/ }).click();
+  const sug = page.getByRole("list", { name: "Suggested zooms" });
+  const none = page.getByText("No zoom suggested");
+  await Promise.race([sug.waitFor({ timeout: 180_000 }), none.waitFor({ timeout: 180_000 })]);
+  if (await sug.isVisible()) {
+    const n = await sug.getByRole("listitem").count();
+    await page.waitForTimeout(200);
+    await shot(page, "e8-ai-zooms");
+    await page.getByRole("button", { name: /^Add \d+ selected$/ }).click();
+    await page.waitForTimeout(300);
+    check((await zooms.getByRole("listitem").count()) >= 1, "AI zoom suggestions reviewed and added", `${n} suggested → ${await zooms.getByRole("listitem").count()} zooms`);
+  } else check(true, "AI zooms: none suggested (reported to the user)");
+  await saved("zooms");
+
+  // ---- undo / redo through autosaves
+  const zc = await zooms.getByRole("listitem").count();
+  const before = await segIds();
+  await page.locator("body").click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await page.keyboard.press("Meta+z");
+  await page.waitForTimeout(200);
+  check((await zooms.getByRole("listitem").count().catch(() => 0)) < zc, "undo (⌘Z) reverts the last zoom");
+  await page.keyboard.press("Meta+Shift+z");
+  await page.waitForTimeout(200);
+  check((await zooms.getByRole("listitem").count()) === zc, "redo (⇧⌘Z) restores it");
+  await saved("redo");
+  const undoBtn = page.getByRole("toolbar", { name: "Edit tools" }).getByRole("button", { name: "Undo" });
+  const redoBtn = page.getByRole("toolbar", { name: "Edit tools" }).getByRole("button", { name: "Redo" });
+  let steps = 0;
+  while (steps < 40 && (await segIds()).length !== 1 && (await undoBtn.isEnabled())) {
+    await undoBtn.click();
+    steps++;
+    await page.waitForTimeout(60);
+  }
+  check((await segIds()).length === 1 && Math.abs((await total()) - T0) < 0.02, "toolbar undo walks back to the original cut", `${steps} steps`);
+  while (await redoBtn.isEnabled()) await redoBtn.click();
+  await page.waitForTimeout(200);
+  check(JSON.stringify(await segIds()) === JSON.stringify(before), "toolbar redo re-applies everything");
+  await saved("after redo");
+
+  // ---- persistence after reload
+  const savedClip = await api(`/api/clips/${clipId}`);
+  const T2 = await total();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await segs.first().waitFor({ timeout: 60_000 });
+  await page.waitForTimeout(1000);
+  check(JSON.stringify(await segIds()) === JSON.stringify(before) && Math.abs((await total()) - T2) < 0.02, "segments + duration persist after reload", `${T2} s`);
+  check(savedClip.overlays.length === 1 && savedClip.zooms.length >= 1 && savedClip.segments[1]?.transition_in?.type === "fade_black", "server holds hook + zooms + transition", `${savedClip.overlays.length} overlays, ${savedClip.zooms.length} zooms`);
+  check(patches.some((p) => p.segments) && patches.some((p) => p.overlays) && patches.some((p) => p.zooms), "autosave PATCHes carry segments / overlays / zooms", `${patches.length} PATCHes`);
+  check(Math.abs(savedClip.duration - segTotal(savedClip.segments)) < 0.01, "ClipRead.duration = sum of segments", `${savedClip.duration} vs ${segTotal(savedClip.segments).toFixed(3)}`);
+
+  // ---- render preview → parity with the live preview (watermark included)
+  const previewResp = page.waitForResponse((r) => r.url().endsWith(`/api/clips/${clipId}/preview`) && r.request().method() === "POST");
+  await page.getByRole("button", { name: /Render preview/ }).first().click();
+  const pj = await (await previewResp).json();
+  await waitJob(pj.id, ["succeeded"], 5 * 60_000);
+  const rendered = await waitFor(async () => {
+    const c = await api(`/api/clips/${clipId}`);
+    return c.preview_url && !c.preview_stale ? c : false;
+  }, { label: "fresh preview", timeout: 30_000 });
+  check(true, "render preview job succeeded");
+  const prevFile = await download(rendered.preview_url, path.join(OUT, "v2-preview.mp4"));
+  const pp = probeFile(prevFile);
+  const pv = pp.streams.find((s) => s.codec_type === "video");
+  check(Math.abs(Number(pp.format.duration) - segTotal(rendered.segments)) < 0.15, "preview duration = sum of segments (no intro in previews)", `${Number(pp.format.duration).toFixed(3)} vs ${segTotal(rendered.segments).toFixed(3)}`);
+  // watermark burned top-right: sample the magenta strip of the test PNG (x 25..55, y 25..135 of 400×160)
+  const tplData = rendered.template_id ? await api(`/api/templates/${rendered.template_id}`) : null;
+  if (tplData?.watermark) {
+    const W = pv.width;
+    const w = Math.round(tplData.watermark.scale * W);
+    const m = Math.round(tplData.watermark.margin * W);
+    const left = W - m - w;
+    const top = m;
+    const crop = { x: left + Math.round((w * 25) / 400), y: top + Math.round((w * 25) / 400), w: Math.max(2, Math.round((w * 30) / 400)), h: Math.max(2, Math.round((w * 100) / 400)) };
+    const frac = magentaFraction(frameRGB(prevFile, 1.5, crop));
+    check(frac > 0.9, "rendered preview shows the template watermark (top right)", `${(frac * 100).toFixed(0)} % magenta in ${JSON.stringify(crop)} of ${W}×${pv.height}`);
+  }
+  // UI parity: same paused output time in Live and Rendered modes, inside the 2nd segment, after the hook
+  await page.getByRole("radiogroup", { name: "Preview mode" }).getByRole("radio", { name: "Rendered" }).waitFor();
+  await page.getByRole("tab", { name: "Clip" }).click();
+  const hookEnd = rendered.overlays[0]?.end ?? 0;
+  const offs = rendered.segments.map((_, i) => segTotal(rendered.segments.slice(0, i)));
+  const tTarget = Math.max(hookEnd + 0.5, offs[1] + Math.min(1.5, (rendered.segments[1].end - rendered.segments[1].start) / 2));
+  const frameBox = await page.locator("[data-live-preview]").boundingBox();
+  const seekTo = async (t) => {
+    const b = await segs.nth(0).boundingBox();
+    const last = await segs.nth((await segs.count()) - 1).boundingBox();
+    const x = b.x + ((last.x + last.width - b.x) * t) / segTotal(rendered.segments);
+    await page.mouse.click(x, b.y + b.height * 0.7);
+    await page.keyboard.press("Escape");
+  };
+  const modes = page.getByRole("radiogroup", { name: "Preview mode" });
+  await modes.getByRole("radio", { name: "Live" }).click();
+  await seekTo(tTarget);
+  await page.waitForTimeout(1500);
+  const tLive = await outTime();
+  const liveShot = await shot(page, "e9-preview-live", { clip: frameBox });
+  await modes.getByRole("radio", { name: "Rendered" }).click();
+  await page.getByLabel("Rendered preview").waitFor({ timeout: 20_000 });
+  await waitFor(async () => (await videoState(page.getByLabel("Rendered preview"))).ready >= 2, { label: "rendered preview loaded" });
+  await page.waitForTimeout(1500);
+  const renderedShot = await shot(page, "e10-preview-rendered", { clip: (await page.getByLabel("Rendered preview").boundingBox()) ?? frameBox });
+  const diff = await imageDiff(page, liveShot, renderedShot);
+  check(diff < 30, "live preview ≈ rendered preview (same output time)", `mean abs diff ${diff.toFixed(1)} at t=${tLive}s`);
+  await modes.getByRole("radio", { name: "Live" }).click();
+
+  // ---- export (UI): 1080×1920, intro from the template + segments
+  await page.getByRole("tab", { name: "Export" }).click();
+  await page.getByRole("checkbox", { name: /I reviewed this clip/ }).check();
+  await saved("reviewed");
+  const exportResp = page.waitForResponse((r) => r.url().endsWith(`/api/clips/${clipId}/export`) && r.request().method() === "POST");
+  await page.getByRole("button", { name: /Export MP4/ }).click();
+  const ej = await (await exportResp).json();
+  await waitJob(ej.id, ["succeeded"], 6 * 60_000);
+  const dl = page.getByRole("link", { name: "Download" });
+  await dl.waitFor({ timeout: 30_000 });
+  await shot(page, "e11-export-ready");
+  const expFile = await download(await dl.getAttribute("href"), path.join(OUT, "v2-export.mp4"));
+  const ep = probeFile(expFile);
+  const ev = ep.streams.find((s) => s.codec_type === "video");
+  const ea = ep.streams.find((s) => s.codec_type === "audio");
+  const introDur = tplData?.intro ? tplData.intro.duration : 0;
+  const expected = segTotal(rendered.segments) + introDur;
+  check(ev?.width === 1080 && ev?.height === 1920 && ev.codec_name === "h264" && ea?.codec_name === "aac", "export is 1080×1920 H.264 + AAC", `${ev?.width}×${ev?.height}`);
+  check(Math.abs(Number(ep.format.duration) - expected) < 0.15, "export duration = intro + sum of segments", `${Number(ep.format.duration).toFixed(3)} vs ${expected.toFixed(3)} (intro ${introDur} s)`);
+  if (introDur) {
+    const [r, g, b] = meanRGB(frameRGB(expFile, 0.5, { x: 100, y: 100, w: 880, h: 400 }));
+    check(r < 70 && g > 120 && b > 190, "export starts with the template intro (blue card)", `mean rgb ${r},${g},${b}`);
+  }
+  await page.context().close();
+};
+
+// ============================================================================================== publish texts
+phases.publish = async () => {
+  const pid = state.rangedProject ?? state.mainProject;
+  const page = await newPage();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: FRONTEND });
+  await goto(page, `/projects/${pid}`);
+  await page.locator("article").first().waitFor();
+  const clips = await api(`/api/projects/${pid}/clips?sort=relevance`);
+  const target = clips.find((c) => !c.publish?.generated) ?? clips[0];
+  const card = page.locator("article").filter({ hasText: target.title }).first();
+  await card.getByRole("button", { name: `More actions for ${target.title}` }).click();
+  await page.getByRole("menuitem", { name: /Publish texts/ }).click();
+  const dialog = page.getByRole("dialog").filter({ hasText: "Publish texts" });
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: /Generate with AI|Regenerate with AI/ }).click();
+  await dialog.getByRole("status").filter({ hasText: /local language model/ }).waitFor({ timeout: 10_000 }).catch(() => {});
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  await waitFor(async () => (await title.inputValue()).trim().length > 0 && !(await dialog.getByRole("button", { name: /Generating/ }).count()), { label: "publish texts generated", timeout: 240_000 });
+  const gen = await api(`/api/clips/${target.id}`);
+  check(gen.publish?.generated && gen.publish.youtube.title && gen.publish.tiktok.caption && gen.publish.instagram.caption, "AI generated texts for YouTube / TikTok / Instagram", JSON.stringify(gen.publish?.youtube?.title));
+  await page.waitForTimeout(300);
+  await shot(page, "p1-publish-generated");
+  // edit + save
+  const newTitle = `${gen.publish.youtube.title.slice(0, 60)} | Clipper`;
+  await title.fill(newTitle);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await waitFor(async () => (await api(`/api/clips/${target.id}`)).publish?.youtube?.title === newTitle, { label: "publish texts saved" });
+  const after = await api(`/api/clips/${target.id}`);
+  check(after.publish.edited === true, "edited publish texts saved (marked edited)");
+  // copy: the clipboard receives caption + hashtags
+  await dialog.getByRole("button", { name: "Copy description" }).click();
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  check(clip.includes(after.publish.youtube.caption.slice(0, 30)) && after.publish.youtube.hashtags.every((h) => clip.includes(h.replace(/^#?/, "#"))), "copy puts caption + hashtags on the clipboard", clip.slice(0, 80).replace(/\s+/g, " "));
+  await dialog.getByRole("tab", { name: /TikTok/ }).click();
+  await page.waitForTimeout(250);
+  await shot(page, "p2-publish-tiktok");
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await dialog.waitFor({ state: "hidden" });
+  check(await card.getByRole("button", { name: /Texts/ }).isVisible(), "card shows the Texts badge");
+
+  // per-project generation (job kind publish_texts)
+  const jobResp = page.waitForResponse((r) => r.url().endsWith(`/api/projects/${pid}/publish-texts`) && r.request().method() === "POST");
+  await page.getByRole("button", { name: /Publish texts for all/ }).click();
+  const confirm = page.getByRole("alertdialog");
+  if (await confirm.isVisible().catch(() => false)) await confirm.getByRole("button").last().click();
+  const job = await (await jobResp).json();
+  check(job.kind === "publish_texts", "per-project publish texts job queued", job.kind);
+  await page.getByRole("button", { name: /Writing publish texts/ }).waitFor({ timeout: 10_000 }).catch(() => {});
+  await shot(page, "p3-publish-all-running");
+  await waitJob(job.id, ["succeeded"], 10 * 60_000);
+  const all = await api(`/api/projects/${pid}/clips`);
+  check(all.every((c) => c.publish?.generated), "every clip of the project has publish texts", `${all.filter((c) => c.publish?.generated).length}/${all.length}`);
+  check((await api(`/api/clips/${target.id}`)).publish.youtube.title === newTitle, "per-project generation keeps the user's edited texts");
+  await waitFor(async () => (await page.locator("article").getByRole("button", { name: /Texts/ }).count()) === all.length, { label: "Texts badges" });
+  await page.waitForTimeout(300);
+  await shot(page, "p4-publish-all-done");
+  await page.context().close();
+};
+
+// ============================================================================================== batch URLs
+phases.batch = async () => {
+  const urls = ["https://www.youtube.com/watch?v=R6MlUcmOul8", "https://www.youtube.com/watch?v=aqz-KE-bpKQ", "https://www.youtube.com/watch?v=00000000000"];
+  const page = await newPage();
+  await goto(page, "/");
+  await page.getByRole("tab", { name: /Multiple URLs/ }).click();
+  const box = page.getByRole("textbox", { name: /Video URLs/ });
+  await box.fill(urls.join("\n"));
+  expectedFailure = (u, status) => String(u).includes("/api/sources/probe") && (status === undefined || (status >= 400 && status < 500));
+  await page.getByRole("button", { name: "Add URLs" }).click();
+  const rows = page.locator("li").filter({ has: page.getByRole("button", { name: /^Remove / }) });
+  await waitFor(async () => (await rows.count()) === 3, { label: "3 batch rows" });
+  await waitFor(async () => !(await page.getByText(/Checking video…|Waiting…/).count()), { label: "batch probes", timeout: 180_000 });
+  const ready = await rows.filter({ hasText: "Ready" }).count();
+  const bad = rows.filter({ hasText: /unavailable|private|removed|Invalid|not found|Couldn/i });
+  check(ready === 2, "two valid videos ready", `${ready} ready`);
+  check((await bad.count()) === 1, "the invalid URL shows an error", (await bad.first().innerText().catch(() => "")).replace(/\s+/g, " "));
+  expectedFailure = () => false;
+  await page.getByRole("checkbox", { name: /I own this content or have permission|I own these videos|permission/ }).first().check();
+  await page.getByRole("radio", { name: /Creative Commons/ }).click();
+  await page.waitForTimeout(300);
+  await shot(page, "b1-batch-ready", { fullPage: true });
+  const gen = page.getByRole("button", { name: /Generate 2 projects/ });
+  check(await gen.isEnabled(), "Generate 2 projects enabled (invalid URL left out)");
+  const created = page.waitForResponse((r) => r.url().endsWith("/api/projects/batch") && r.request().method() === "POST");
+  await gen.click();
+  const result = await (await created).json();
+  check(result.projects.length === 2, "batch created 2 projects", JSON.stringify(result.errors));
+  await page.waitForURL(/\/queue$/);
+  check(true, "redirected to the queue");
+  state.batchProjects = result.projects.map((p) => p.id);
+  saveState();
+  // wait until the first one is really importing, then cancel both from the queue
+  const jobOf = async (pid) => (await api(`/api/projects/${pid}`)).last_job;
+  await waitFor(async () => (await jobOf(result.projects[0].id))?.status === "running", { label: "first batch project running", timeout: 10 * 60_000 });
+  await page.waitForTimeout(1500);
+  await shot(page, "b2-batch-queue");
+  for (const p of result.projects) {
+    const j = await waitFor(async () => (await jobOf(p.id)) ?? false, { label: `job of ${p.id}` });
+    log("batch job", j.title, j.status);
+    if (!["running", "queued"].includes(j.status)) continue;
+    const row = page.getByRole("row").filter({ hasText: j.title }).first();
+    await row.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Cancel job" }).click();
+    await waitJob(j.id, ["cancelled"], 60_000);
+  }
+  const finals = await Promise.all(result.projects.map((p) => jobOf(p.id)));
+  check(finals.every((j) => j?.status === "cancelled"), "both batch jobs cancelled from the queue", finals.map((j) => j?.status).join(","));
+  await shot(page, "b3-batch-cancelled");
+  await page.context().close();
+};
+
+// ============================================================================================== storyboard (YouTube)
+phases.storyboard = async () => {
+  const page = await newPage();
+  await goto(page, "/");
+  await page.getByRole("textbox", { name: "Video URL" }).fill("https://www.youtube.com/watch?v=R6MlUcmOul8");
+  await page.getByRole("button", { name: "Fetch video" }).click();
+  await page.getByRole("button", { name: "Remove source" }).waitFor({ timeout: 90_000 });
+  const toggle = page.getByRole("switch", { name: /Process only part of the video/ });
+  await toggle.click();
+  const track = page.getByRole("group", { name: /Video timeline/ });
+  const st = await waitFor(
+    async () => {
+      if ((await track.locator("img").count()) > 0) return "thumbs";
+      if (await page.getByText(/Thumbnails unavailable/).isVisible().catch(() => false)) return "unavailable";
+      if (await track.getByText("No thumbnails").isVisible().catch(() => false)) return "none";
+      return false;
+    },
+    { timeout: 120_000, label: "youtube storyboard" },
+  );
+  check(true, "YouTube storyboard: thumbnails or a graceful state", st);
+  const chapters = await page.getByRole("group", { name: "Chapters" }).first().getByRole("button").count().catch(() => 0);
+  check(true, "chapters strip", chapters ? `${chapters} chapters` : "video has no chapters (strip hidden)");
+  // Add range button picks a free range; generation is not started (saves a download)
+  await page.getByRole("button", { name: "Add range" }).click();
+  check((await page.getByRole("list", { name: "Selected ranges" }).getByRole("listitem").count()) === 1, "Add range adds a range");
+  await page.waitForTimeout(300);
+  await shot(page, "r5-youtube-storyboard", { fullPage: true });
+  await toggle.click();
+  check((await page.getByRole("group", { name: /Video timeline/ }).count()) === 0, "turning the switch off hides the picker and clears ranges");
   await page.context().close();
 };
 
