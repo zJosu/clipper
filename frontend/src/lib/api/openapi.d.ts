@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * Capabilities
-         * @description FFmpeg (encoders, libass), Ollama models, Whisper model, face detector, fonts and free disk space.
+         * @description FFmpeg (encoders, libass), AI provider (Ollama or OpenAI) models, Whisper model, face detector, fonts and free disk space.
          */
         get: operations["capabilities_api_system_capabilities_get"];
         put?: never;
@@ -251,6 +251,8 @@ export interface paths {
         /**
          * Update Project
          * @description Edit title, instructions or generation settings (use ``/reanalyze`` to apply them to clips).
+         *
+         *     ``settings.ranges`` cannot change after creation (the stored ranges are kept).
          */
         patch: operations["update_project_api_projects__project_id__patch"];
         trace?: never;
@@ -304,7 +306,7 @@ export interface paths {
         };
         /**
          * Project Scenes
-         * @description Detected scene list.
+         * @description Detected scene list (plus a cut at every join between imported source ranges).
          */
         get: operations["project_scenes_api_projects__project_id__scenes_get"];
         put?: never;
@@ -382,10 +384,16 @@ export interface paths {
         head?: never;
         /**
          * Update Clip
-         * @description Edit times, framing, subtitles, style, volume, review state, notes…
+         * @description Edit times/segments, framing, subtitles, texts, zooms, style, volume, review state, notes…
          *
-         *     Changing start/end rebuilds the subtitles from the transcript unless they were edited manually. Visual
-         *     changes mark the preview as stale (``preview_stale``); call ``POST /clips/{id}/preview`` to re-render.
+         *     v2 composition: ``segments`` (work time, output = segments concatenated) replace ``start``/``end`` (which become
+         *     their envelope). When the segments change, every output-time track is moved with them on the server
+         *     (ARCHITECTURE §16.2, ``services/timeline``) unless the same request provides it: crop keyframes are remapped
+         *     (SMART/CENTER framing is re-planned per segment), overlays and zooms are remapped, and an unedited subtitle
+         *     track is rebuilt from the transcript (edited tracks are remapped). Changing ``start``/``end`` of a
+         *     one-segment clip moves that segment (v1 behaviour); a multi-segment clip must be edited through ``segments``.
+         *     Overlays and zooms must lie inside the output duration (422). Visual changes mark the preview as stale
+         *     (``preview_stale``); call ``POST /clips/{id}/preview`` to re-render.
          */
         patch: operations["update_clip_api_clips__clip_id__patch"];
         trace?: never;
@@ -1032,10 +1040,16 @@ export interface components {
          */
         AppSettings: {
             default_generation?: components["schemas"]["GenerationSettings"];
+            /** Llm Provider */
+            llm_provider?: ("ollama" | "openai") | null;
             /** Llm Model */
             llm_model?: string | null;
             /** Vision Model */
             vision_model?: string | null;
+            /** Openai Llm Model */
+            openai_llm_model?: string | null;
+            /** Openai Vision Model */
+            openai_vision_model?: string | null;
             /**
              * Vision Enabled
              * @default true
@@ -1203,6 +1217,19 @@ export interface components {
             ollama_reachable: boolean;
             /** Ollama Models */
             ollama_models: string[];
+            /**
+             * Llm Provider
+             * @default ollama
+             * @enum {string}
+             */
+            llm_provider?: "ollama" | "openai";
+            /**
+             * Openai Configured
+             * @default false
+             */
+            openai_configured?: boolean;
+            /** Openai Models */
+            openai_models?: string[];
             llm: components["schemas"]["ModelStatus"];
             vision: components["schemas"]["ModelStatus"] | null;
             whisper: components["schemas"]["ModelStatus"];

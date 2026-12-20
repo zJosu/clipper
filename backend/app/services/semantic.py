@@ -25,6 +25,7 @@ import logging
 import math
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -35,6 +36,7 @@ from app.core.proc import CancelToken, ProgressFn, noop_progress
 from app.logging_setup import ctx
 from app.schemas.analysis import (
     AnalysisResult,
+    AudienceSignals,
     AudioSignals,
     ClipCandidate,
     KeyframeCaption,
@@ -46,6 +48,7 @@ from app.schemas.analysis import (
 )
 from app.schemas.common import ClipOrigin
 from app.schemas.settings import CONTENT_TYPES, GenerationSettings
+from app.services import audience as audience_svc
 from app.services.llm import LLMClient
 
 log = logging.getLogger(__name__)
@@ -758,6 +761,7 @@ def build_user_prompt(
     out_language: str | None,
     max_moments: int,
     visual_only: bool,
+    audience_lines: Sequence[str] = (),
 ) -> str:
     out: list[str] = [f"VIDEO: total duration {fmt_ts(duration, 0)}."]
     if parts > 1:
@@ -790,6 +794,9 @@ def build_user_prompt(
     else:
         out.append("\nUSER INSTRUCTIONS: none. Return the best moments available in this part (at least one), "
                    "and use the scores to say honestly how strong they are.")
+    if audience_lines:
+        out.append("")
+        out.extend(audience_lines)
     out.append("\nTIMELINE:")
     out.extend(lines)
     if instr:
@@ -884,12 +891,17 @@ async def analyze_content(
     model: str | None,
     token: CancelToken | None = None,
     progress: ProgressFn = noop_progress,
+    audience: AudienceSignals | None = None,
 ) -> AnalysisResult:
-    """Produce clip candidates. ``llm=None`` → ``selection_mode="signals_only"`` (signal candidates only)."""
+    """Produce clip candidates. ``llm=None`` → ``selection_mode="signals_only"`` (signal candidates only).
+
+    ``audience`` (YouTube chapters + "Most replayed" heatmap, work time) is shown to the LLM per window and raises
+    the interest of candidates in stretches viewers replayed more than usual (``services.audience``)."""
     instructions = instructions or ""
     warnings: list[str] = []
     sig = signal_candidates(scenes, visual, audio, vision, duration, settings,
                             language=settings.subtitle_language or (transcript.language if transcript else None))
+    sig = audience_svc.boost_candidates(sig, audience)
 
     if llm is None or not model:
         if instructions.strip():
@@ -937,11 +949,16 @@ async def analyze_content(
         out_lang = "English"  # visual-only and no language requested: there is no transcript to mirror
     tl = build_signal_timeline(scenes, visual, audio, duration)
     spans = motion_spans(tl)
-    windows = plan_windows(duration)
+    # Cloud providers take much longer windows (``analysis_window_s``, 30 min for OpenAI): fewer, faster requests
+    # and moments compared across a wider span. The per-window cap grows with the window so long windows are not
+    # starved (8 moments per local 4 min window).
+    window_s = float(getattr(llm, "analysis_window_s", WINDOW_S) or WINDOW_S)
+    windows = plan_windows(duration, window_s=window_s)
     target_total = (
         settings.clip_count if isinstance(settings.clip_count, int) else max(3, round(duration / 90.0))
     )
-    max_moments = int(min(8, max(3, math.ceil(target_total * 2 / len(windows)))))
+    per_window_cap = min(24, max(8, round(8 * window_s / WINDOW_S)))
+    max_moments = int(min(per_window_cap, max(3, math.ceil(target_total * 2 / len(windows)))))
     schema = moments_schema(0 if has_instr else 1)
 
     ai: list[ClipCandidate] = []
@@ -967,6 +984,7 @@ async def analyze_content(
             out_language=out_lang,
             max_moments=max_moments,
             visual_only=visual_mode,
+            audience_lines=audience_svc.prompt_lines(audience, ws, we),
         )
         attempted += 1
         t0 = time.monotonic()
@@ -1009,7 +1027,7 @@ async def analyze_content(
     if dropped_total:
         log.info("discarded LLM moments with unknown refs", extra={"ctx": {"dropped": dropped_total}})
 
-    ai = _dedupe_exact(ai)
+    ai = audience_svc.boost_candidates(_dedupe_exact(ai), audience)
     candidates = sorted(ai + sig, key=lambda c: c.start)
     log.info(
         "semantic analysis done",

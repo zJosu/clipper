@@ -5,6 +5,7 @@ import {
   BrainCircuit,
   Check,
   Clapperboard,
+  Cloud,
   Cpu,
   Eye,
   HardDrive,
@@ -125,7 +126,7 @@ function ModelCard({
         <>
           <span className="font-mono text-foreground/90">{model.name}</span>
           {" · "}
-          {model.installed ? "Installed" : unreachable ? "Ollama not reachable" : model.detail && !cmd ? model.detail : "Not installed"}
+          {model.installed ? (usesOllama ? "Installed" : "Available") : unreachable ? "Ollama not reachable" : model.detail && !cmd ? model.detail : "Not installed"}
         </>
       }
     >
@@ -170,14 +171,35 @@ function CapabilitiesGrid({ caps }: { caps: Capabilities }) {
         {!caps.has_libass ? <CommandSnippet command="brew install ffmpeg-full" /> : null}
       </StatusCard>
 
+      {caps.llm_provider === "openai" ? (
+        <StatusCard
+          icon={Cloud}
+          title="OpenAI API"
+          level={caps.openai_configured && caps.openai_models.length > 0 ? "ok" : "error"}
+          summary={
+            !caps.openai_configured
+              ? "No API key — add OPENAI_API_KEY to the .env file and restart"
+              : caps.openai_models.length > 0
+                ? `Connected · ${caps.openai_models.length} models available to your key`
+                : "The key could not list models (see the warning above)"
+          }
+        >
+          <p className="text-[11px] text-muted-foreground">
+            Transcripts and small keyframes are sent to OpenAI. Audio, video and Whisper stay on this Mac.
+          </p>
+        </StatusCard>
+      ) : null}
+
       <StatusCard
         icon={Cpu}
         title="Ollama"
-        level={caps.ollama_reachable ? "ok" : "error"}
+        level={caps.ollama_reachable ? "ok" : caps.llm_provider === "openai" ? "off" : "error"}
         summary={
           caps.ollama_reachable
             ? `${caps.ollama_models.length} model${caps.ollama_models.length === 1 ? "" : "s"} installed`
-            : "Not reachable — AI analysis falls back to audio/visual signals"
+            : caps.llm_provider === "openai"
+              ? "Not running — not needed while the OpenAI provider is selected"
+              : "Not reachable — AI analysis falls back to audio/visual signals"
         }
       >
         {caps.ollama_reachable ? (
@@ -190,18 +212,24 @@ function CapabilitiesGrid({ caps }: { caps: Capabilities }) {
               ))}
             </div>
           ) : null
-        ) : (
+        ) : caps.llm_provider === "openai" ? null : (
           <CommandSnippet command="ollama serve" />
         )}
       </StatusCard>
 
-      <ModelCard icon={BrainCircuit} title="Language model" model={caps.llm} ollamaReachable={caps.ollama_reachable} usesOllama />
+      <ModelCard
+        icon={BrainCircuit}
+        title="Language model"
+        model={caps.llm}
+        ollamaReachable={caps.ollama_reachable}
+        usesOllama={caps.llm_provider !== "openai"}
+      />
       <ModelCard
         icon={Eye}
         title="Vision model"
         model={caps.vision}
         ollamaReachable={caps.ollama_reachable}
-        usesOllama
+        usesOllama={caps.llm_provider !== "openai"}
         disabledText="Disabled — keyframe captions are not used"
       />
       <ModelCard icon={Mic} title="Whisper" model={caps.whisper} ollamaReachable usesOllama={false} />
@@ -242,7 +270,7 @@ export function CapabilitiesPanel() {
           <h2 id="system-title" className="text-base font-semibold tracking-tight">
             System status
           </h2>
-          <p className="text-sm text-muted-foreground">Tools and local models Clipper uses on this Mac.</p>
+          <p className="text-sm text-muted-foreground">Tools and AI models Clipper uses.</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => void caps.refetch()} disabled={caps.isFetching}>
           <RefreshCw className={cn(caps.isFetching && "animate-spin")} aria-hidden />

@@ -42,6 +42,7 @@ from app.db import session_scope
 from app.logging_setup import ctx
 from app.models.tables import AppSettingRow, Clip, Job, Project, utcnow
 from app.schemas.analysis import (
+    AudienceSignals,
     AudioSignals,
     ClipScores,
     SceneList,
@@ -181,6 +182,7 @@ class EffectiveConfig:
     whisper_model: str
     prefer_hw_encoder: bool
     auto_resume: bool
+    llm_provider: str = "ollama"  # "ollama" (local) or "openai"; llm_model/vision_model belong to this provider
 
 
 def get_app_settings(session: Session) -> AppSettings:
@@ -207,14 +209,30 @@ def save_app_settings(session: Session, value: AppSettings) -> AppSettings:
 def effective_config(session: Session) -> EffectiveConfig:
     env = get_settings()
     app = get_app_settings(session)
-    vision = (app.vision_model or env.vision_model) if app.vision_enabled else None
+    provider = app.llm_provider or env.llm_provider
+    if provider == "openai":
+        llm_model = app.openai_llm_model or env.openai_llm_model
+        vision = (app.openai_vision_model or env.openai_vision_model) if app.vision_enabled else None
+    else:
+        llm_model = app.llm_model or env.llm_model
+        vision = (app.vision_model or env.vision_model) if app.vision_enabled else None
     return EffectiveConfig(
-        llm_model=app.llm_model or env.llm_model,
+        llm_model=llm_model,
         vision_model=vision or None,
         whisper_model=app.whisper_model or env.whisper_model,
         prefer_hw_encoder=app.prefer_hw_encoder and env.prefer_hw_encoder,
         auto_resume=app.auto_resume and env.auto_resume,
+        llm_provider=provider,
     )
+
+
+def make_llm_client(provider: str = "ollama") -> Any:
+    """LLM client of the configured provider: local Ollama (default) or the OpenAI API. Both expose the same
+    methods (``list_models``, ``ensure_model``, ``chat_json``, ``chat_text``, ``preload``, ``unload``…)."""
+    settings = get_settings()
+    if provider == "openai":
+        return svc("openai_llm").OpenAIClient()
+    return svc("llm").LLMClient(settings.ollama_url, settings.llm_timeout_s)
 
 
 # --------------------------------------------------------------------------- cache fingerprints
@@ -303,13 +321,14 @@ def analysis_params(
     scenes: SceneList | None,
     visual: VisualSignals | None,
     vision: VisionCaptions | None,
+    audience: AudienceSignals | None = None,
 ) -> dict[str, Any]:
     """Fingerprint of everything the semantic analysis depends on.
 
     Includes the output language (titles/descriptions are written in ``subtitle_language``) and a content digest
     of the transcript/captions, so a re-filtered transcript with the same number of segments is not reused.
     """
-    return {
+    params: dict[str, Any] = {
         "v": 2,
         "instructions": instructions.strip(),
         "settings": {
@@ -327,6 +346,9 @@ def analysis_params(
         "visual": [visual.version, len(visual.samples)] if visual else None,
         "vision": [vision.version, vision.model, _captions_digest(vision)] if vision else None,
     }
+    if audience is not None:  # only when present, so caches of videos without chapters/heatmap stay valid
+        params["audience"] = svc("audience").digest(audience)
+    return params
 
 
 def _transcript_digest(transcript: Transcript) -> str:
@@ -798,8 +820,9 @@ async def translate_clip_subtitles(clip_id: str, ml_lock: asyncio.Semaphore, tok
 
     if _snapshot() is None:
         return False
-    settings = get_settings()
-    llm = svc("llm").LLMClient(settings.ollama_url, settings.llm_timeout_s)
+    with session_scope() as s:
+        provider = effective_config(s).llm_provider
+    llm = make_llm_client(provider)
     try:
         async with ml_lock:
             snap = _snapshot()  # re-read: the track may have changed (or been translated) while waiting

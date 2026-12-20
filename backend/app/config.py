@@ -5,8 +5,9 @@ from __future__ import annotations
 import shutil
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -26,6 +27,7 @@ class Settings(BaseSettings):
         env_prefix="CLIPPER_",
         env_file=(REPO_DIR / ".env", BACKEND_DIR / ".env"),
         extra="ignore",
+        populate_by_name=True,
     )
 
     # Server
@@ -52,6 +54,19 @@ class Settings(BaseSettings):
     # the gaps between captions → analysis windows → subtitle translation and consecutive jobs; "0" unloads now.
     llm_keep_alive: str = "15m"
     whisper_model: str = "mlx-community/whisper-large-v3-turbo"
+
+    # Optional cloud LLM (OpenAI Responses API). Whisper always stays local; only the text/vision model moves.
+    # "ollama" (default, free, private) or "openai"; the Settings screen can override it per installation.
+    llm_provider: Literal["ollama", "openai"] = "ollama"
+    # Read from OPENAI_API_KEY (the usual name) or CLIPPER_OPENAI_API_KEY, in the environment or `.env`.
+    openai_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("CLIPPER_OPENAI_API_KEY", "OPENAI_API_KEY")
+    )
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_llm_model: str = "gpt-6.2-sol"  # moments, hooks, publish texts, translations
+    openai_vision_model: str = "gpt-6-luna"  # keyframe captions (cheap, accepts images)
+    openai_timeout_s: float = 300.0
+    openai_reasoning_effort: str = "low"
 
     # Resource limits (MacBook Air: fanless, 16 GB)
     max_pipeline_jobs: int = 1

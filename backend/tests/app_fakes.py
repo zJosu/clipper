@@ -289,7 +289,8 @@ def build_fake_modules(state: FakeState) -> dict[str, types.ModuleType]:
     # ---------------------------------------------------------------- semantic / selection
     async def analyze_content(*, transcript: Any, scenes: Any, visual: Any, audio: Any, vision: Any,
                               duration: float, instructions: str, settings: Any, llm: Any, model: Any,
-                              token: Any = None, progress: ProgressFn = noop_progress) -> AnalysisResult:
+                              token: Any = None, progress: ProgressFn = noop_progress,
+                              audience: Any = None) -> AnalysisResult:
         state.hit("analyze_content")
         state.seen_llm.append(llm)
         _progress_steps(progress)

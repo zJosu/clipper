@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { DEFAULT_GENERATION_SETTINGS } from "@/lib/api/constants";
 import { useCapabilities, useSettings, useTemplates, useUpdateSettings } from "@/lib/api/hooks";
-import type { AppSettings } from "@/lib/api/types";
+import type { AppSettings, LlmProvider } from "@/lib/api/types";
 
 import { AppearancePanel } from "./appearance-section";
 import { CapabilitiesPanel } from "./capabilities-panel";
@@ -55,7 +55,7 @@ function SettingRow({
   );
 }
 
-/** Ollama model picker: installed models plus the current value (even if not installed). */
+/** Model picker: available models plus the current value (even if not available). */
 function ModelSelect({
   value,
   onChange,
@@ -63,6 +63,7 @@ function ModelSelect({
   disabled,
   ariaLabel,
   defaultLabel,
+  missingLabel = "not installed",
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
@@ -70,6 +71,7 @@ function ModelSelect({
   disabled?: boolean;
   ariaLabel: string;
   defaultLabel: string;
+  missingLabel?: string;
 }) {
   const options = value && !models.includes(value) ? [value, ...models] : models;
   return (
@@ -82,7 +84,7 @@ function ModelSelect({
         {options.map((m) => (
           <SelectItem key={m} value={m}>
             <span className="font-mono text-xs">{m}</span>
-            {!models.includes(m) ? <span className="text-xs text-warning">not installed</span> : null}
+            {!models.includes(m) ? <span className="text-xs text-warning">{missingLabel}</span> : null}
           </SelectItem>
         ))}
       </SelectContent>
@@ -99,11 +101,16 @@ function SettingsForm({ server }: { server: AppSettings }) {
   const invalid = value.default_generation.max_duration <= value.default_generation.min_duration;
   const set = <K extends keyof AppSettings>(key: K, v: AppSettings[K]) => setDraft({ ...value, [key]: v });
 
-  const ids = { whisper: useId(), vision: useId(), hw: useId(), resume: useId(), template: useId() };
+  const ids = { whisper: useId(), vision: useId(), hw: useId(), resume: useId(), template: useId(), provider: useId() };
   const templates = useTemplates();
   const templateMissing =
     !!value.default_template_id && !!templates.data && !templates.data.some((t) => t.id === value.default_template_id);
   const models = caps.data?.ollama_models ?? [];
+  // The saved provider (or the server default reported by /capabilities) decides which model fields are shown.
+  const provider: LlmProvider = value.llm_provider ?? caps.data?.llm_provider ?? "ollama";
+  const openai = provider === "openai";
+  // OpenAI models are listed by the backend only while OpenAI is the active (saved) provider.
+  const openaiModels = caps.data?.llm_provider === "openai" ? caps.data.openai_models : [];
 
   const save = () =>
     update.mutate(value, {
@@ -159,24 +166,75 @@ function SettingsForm({ server }: { server: AppSettings }) {
         </div>
       </Section>
 
-      <Section title="Local AI models" description="Models used for clip selection, keyframe captions and transcription.">
+      <Section
+        title="AI provider"
+        description="Where clips are ranked, titled and described. Transcription (Whisper) always runs on this Mac."
+      >
         <div className="divide-y divide-border">
           <SettingRow
-            label="Language model"
-            description={`Ranks and titles clips. Default: ${caps.data?.llm.name ?? "server configuration"}.`}
+            label="Provider"
+            htmlFor={ids.provider}
+            description={
+              openai
+                ? "OpenAI API: faster and better at long videos. Paid per use; transcripts and small keyframes are sent to OpenAI."
+                : "Local (Ollama): free and private. Slower on long videos and uses 7–10 GB of RAM while analysing."
+            }
             control={
-              <ModelSelect
-                value={value.llm_model}
-                onChange={(v) => set("llm_model", v)}
-                models={models}
-                ariaLabel="Language model"
-                defaultLabel="Server default"
-              />
+              <Select value={provider} onValueChange={(v) => set("llm_provider", v as LlmProvider)}>
+                <SelectTrigger id={ids.provider} className="w-full" aria-label="AI provider">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ollama">Local (Ollama)</SelectItem>
+                  <SelectItem value="openai">OpenAI API</SelectItem>
+                </SelectContent>
+              </Select>
+            }
+          />
+          {openai && caps.data && !caps.data.openai_configured ? (
+            <p className="py-3 text-xs text-warning">
+              No OpenAI API key found. Add <span className="font-mono">OPENAI_API_KEY=sk-…</span> to the{" "}
+              <span className="font-mono">.env</span> file in the Clipper folder and restart the app.
+            </p>
+          ) : null}
+          {openai && caps.data?.llm_provider !== "openai" ? (
+            <p className="py-3 text-xs text-muted-foreground">Save to check the key and list the models available to it.</p>
+          ) : null}
+          <SettingRow
+            label="Language model"
+            description={
+              openai
+                ? "Ranks moments, writes titles, hooks, publish texts and translations."
+                : `Ranks and titles clips. Default: ${caps.data?.llm_provider === "ollama" ? caps.data.llm.name : "server configuration"}.`
+            }
+            control={
+              openai ? (
+                <ModelSelect
+                  value={value.openai_llm_model}
+                  onChange={(v) => set("openai_llm_model", v)}
+                  models={openaiModels}
+                  ariaLabel="OpenAI language model"
+                  defaultLabel="Server default (gpt-6.2-sol)"
+                  missingLabel="not listed"
+                />
+              ) : (
+                <ModelSelect
+                  value={value.llm_model}
+                  onChange={(v) => set("llm_model", v)}
+                  models={models}
+                  ariaLabel="Language model"
+                  defaultLabel="Server default"
+                />
+              )
             }
           />
           <SettingRow
             label="Describe keyframes with a vision model"
-            description="Adds visual captions to the analysis. Slower; useful for videos without dialogue."
+            description={
+              openai
+                ? "Adds visual captions to the analysis (up to 40 small frames per video)."
+                : "Adds visual captions to the analysis. Slower; useful for videos without dialogue."
+            }
             htmlFor={ids.vision}
             control={
               <div className="flex justify-end">
@@ -188,14 +246,26 @@ function SettingsForm({ server }: { server: AppSettings }) {
             label="Vision model"
             description="Must accept images (multimodal)."
             control={
-              <ModelSelect
-                value={value.vision_model}
-                onChange={(v) => set("vision_model", v)}
-                models={models}
-                disabled={!value.vision_enabled}
-                ariaLabel="Vision model"
-                defaultLabel="Server default"
-              />
+              openai ? (
+                <ModelSelect
+                  value={value.openai_vision_model}
+                  onChange={(v) => set("openai_vision_model", v)}
+                  models={openaiModels}
+                  disabled={!value.vision_enabled}
+                  ariaLabel="OpenAI vision model"
+                  defaultLabel="Server default (gpt-6-luna)"
+                  missingLabel="not listed"
+                />
+              ) : (
+                <ModelSelect
+                  value={value.vision_model}
+                  onChange={(v) => set("vision_model", v)}
+                  models={models}
+                  disabled={!value.vision_enabled}
+                  ariaLabel="Vision model"
+                  defaultLabel="Server default"
+                />
+              )
             }
           />
           <SettingRow

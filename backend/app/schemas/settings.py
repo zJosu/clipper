@@ -65,8 +65,11 @@ class AppSettings(Model):
     """Persisted user defaults (editable from the Settings screen)."""
 
     default_generation: GenerationSettings = Field(default_factory=GenerationSettings)
-    llm_model: str | None = None  # overrides env when set
+    llm_provider: Literal["ollama", "openai"] | None = None  # None → env (CLIPPER_LLM_PROVIDER, default ollama)
+    llm_model: str | None = None  # Ollama model; overrides env when set
     vision_model: str | None = None
+    openai_llm_model: str | None = None  # OpenAI models (used when llm_provider == "openai")
+    openai_vision_model: str | None = None
     vision_enabled: bool = True
     whisper_model: str | None = None
     prefer_hw_encoder: bool = True

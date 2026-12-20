@@ -140,6 +140,25 @@ class ClipScores(Model):
     instruction_match: float | None = Field(default=None, ge=0, le=100)
 
 
+class AudienceChapter(Model):
+    start: float
+    end: float
+    title: str
+
+
+class ReplayBucket(Model):
+    start: float
+    end: float
+    value: float = Field(ge=0, le=1)  # YouTube "Most replayed" intensity (1 = the most replayed moment)
+
+
+class AudienceSignals(Model):
+    """What viewers and the creator say about the video (YouTube chapters + replay heatmap), in WORK time."""
+
+    chapters: list[AudienceChapter] = Field(default_factory=list)
+    replay: list[ReplayBucket] = Field(default_factory=list)
+
+
 class ClipCandidate(Model):
     """Raw moment proposed by the semantic analysis or by audiovisual heuristics."""
 

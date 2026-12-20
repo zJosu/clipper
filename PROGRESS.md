@@ -317,7 +317,28 @@ datos en `data/v2-int*`; nunca `data/` ni los puertos 8000/3000).
 - `npm run typecheck` genera primero los tipos de rutas de Next.js. Así funciona desde una instalación limpia, donde aún falta `.next/types`. La carga y descarga del modelo local también envían `think: false`.
 - El E2E de reinicio identifica el worker Whisper entre los descendientes de su propio servidor. Antes podía señalar como huérfano un worker de otra instancia que seguía transcribiendo correctamente. La repetición en 8951 verificó la salida del worker, la recuperación del job y la reutilización del WAV. Pasaron los 12 escenarios de API, las 517 pruebas unitarias del backend, las 273 del frontend, lint, tipos y build.
 
+## IA en la nube opcional y señales de audiencia (2026-12-20)
+
+- **Proveedor OpenAI opcional** (`services/openai_llm.py`, Responses API): misma interfaz que el cliente de Ollama,
+  elegido en **Settings → AI provider** (`AppSettings.llm_provider`) o con `CLIPPER_LLM_PROVIDER`. La clave se lee
+  de `OPENAI_API_KEY` en `.env` (ignorado por git) y nunca se registra. Modelos por defecto: `gpt-6.2-sol`
+  (análisis, ganchos, textos, traducciones) y `gpt-6-luna` (fotogramas, `detail: low`). No envía `temperature`
+  (los modelos de razonamiento la rechazan) y usa `reasoning.effort=low`. Reintenta 429/5xx con backoff. Sin
+  crédito, clave inválida o sin red → `LLM_UNAVAILABLE` recuperable; modelo inexistente → `MODEL_NOT_INSTALLED`.
+  Con OpenAI el análisis usa ventanas de 30 min (`analysis_window_s`) en vez de 4. Whisper sigue en local.
+- **Prueba real** (Tears of Steel, 3 min, puerto 8953 y datos aislados): Whisper 9 s; 23 fotogramas descritos por
+  `gpt-6-luna` en ~80 s (frenado por los límites de una cuenta nueva); el análisis con `gpt-6.2-sol` se pausó con
+  «Your OpenAI account has no credit left…» y Retry / Continue without AI. Falta repetirla con crédito.
+- **Capítulos y «Most replayed» de YouTube** (`services/audience.py`): el heatmap de yt-dlp (100 tramos, 0-1) se
+  guarda en `SourceMetadata.heatmap`; capítulos y heatmap se pasan a tiempo de trabajo (rangos) y se muestran al
+  LLM en cada ventana. Los candidatos en tramos más reproducidos que la mediana ganan hasta +15 de interés.
+  Los proyectos anteriores no tienen heatmap guardado: lo tendrán al crear uno nuevo.
+- 539 pruebas unitarias del backend, 273 del frontend, lint y tipos.
+
 ## Pendiente
+- Formato «pantalla dividida»: clip arriba y un segundo vídeo de relleno abajo (gameplay tipo GTA o vídeos
+  *satisfying*), pedido por el usuario el 2026-12-20.
+- Repetir la prueba real con OpenAI cuando la cuenta tenga crédito.
 - El análisis LLM es la etapa más larga en vídeos largos (10 ventanas × ~50 s en 36 min); posible mejora:
   ventanas más grandes con contexto mayor o menos tokens de salida por momento.
 - Las traducciones en segundo plano tras un PATCH viven en memoria: si la app se cierra antes de terminar, el clip

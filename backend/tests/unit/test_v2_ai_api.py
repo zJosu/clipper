@@ -64,7 +64,7 @@ def llm(monkeypatch: pytest.MonkeyPatch) -> FakeLLM:
 
     fake = FakeLLM()
     FakeLLM.available = True
-    monkeypatch.setattr(svc_publish, "make_llm", lambda: fake)
+    monkeypatch.setattr(svc_publish, "make_llm", lambda provider="ollama": fake)
     return fake
 
 

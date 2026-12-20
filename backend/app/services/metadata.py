@@ -458,6 +458,21 @@ def _chapters(info: dict[str, Any]) -> list[dict[str, float | str]]:
     return out
 
 
+def _heatmap(info: dict[str, Any]) -> list[dict[str, float]]:
+    """yt-dlp ``heatmap`` (YouTube "Most replayed"): ``[{start_time, end_time, value}]`` → ``[{start, end, value}]``."""
+    out: list[dict[str, float]] = []
+    for b in info.get("heatmap") or []:
+        if not isinstance(b, dict):
+            continue
+        try:
+            s, e, v = float(b["start_time"]), float(b["end_time"]), float(b["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if e > s:
+            out.append({"start": round(s, 3), "end": round(e, 3), "value": round(min(max(v, 0.0), 1.0), 4)})
+    return out
+
+
 def metadata_from_info(info: dict[str, Any], url: str) -> SourceMetadata:
     """Map a yt-dlp info dict to ``SourceMetadata`` (pure; unit-testable with a fixture dict)."""
     extractor = str(info.get("extractor_key") or info.get("extractor") or "").lower() or None
@@ -487,6 +502,7 @@ def metadata_from_info(info: dict[str, Any], url: str) -> SourceMetadata:
         filesize_approx=estimate_download_size(info),
         language=info.get("language"),
         chapters=_chapters(info),
+        heatmap=_heatmap(info),
     )
 
 

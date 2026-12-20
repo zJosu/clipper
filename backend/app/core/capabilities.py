@@ -234,11 +234,20 @@ async def get_capabilities(
     vision_model: str | None = None,
     whisper_model: str | None = None,
     vision_enabled: bool = True,
+    llm_provider: str = "ollama",
 ) -> Capabilities:
-    """Inspect the machine. Model names default to ``Settings``; pass the user's ``AppSettings`` overrides."""
+    """Inspect the machine. Model names default to ``Settings``; pass the user's ``AppSettings`` overrides.
+
+    ``llm_provider="openai"``: ``llm``/``vision`` describe the OpenAI models (available to the key or not) and the
+    Ollama warnings are dropped (Ollama is not needed then)."""
     s = get_settings()
-    llm_name = llm_model or s.llm_model
-    vision_name = (vision_model or s.vision_model) if vision_enabled else None
+    openai = llm_provider == "openai"
+    if openai:
+        llm_name = llm_model or s.openai_llm_model
+        vision_name = (vision_model or s.openai_vision_model) if vision_enabled else None
+    else:
+        llm_name = llm_model or s.llm_model
+        vision_name = (vision_model or s.vision_model) if vision_enabled else None
     whisper_name = whisper_model or s.whisper_model
 
     caps_task = asyncio.to_thread(ffmpeg_caps)
@@ -261,7 +270,34 @@ async def get_capabilities(
 
     reachable = models is not None
     model_list = models or []
-    if not reachable:
+    openai_key = bool(s.openai_api_key and s.openai_api_key.get_secret_value().strip())
+    openai_list: list[str] = []
+    vision: ModelStatus | None = None
+    if openai:
+        openai_error = ""
+        if not openai_key:
+            openai_error = "No OpenAI API key: add OPENAI_API_KEY=... to the .env file and restart"
+        else:
+            try:
+                from app.services.openai_llm import OpenAIClient
+
+                openai_list = await OpenAIClient(timeout=8.0).list_models()
+            except Exception as exc:  # AppError (bad key, no network…) → shown as a warning
+                openai_error = str(getattr(exc, "message", exc))[:300]
+        if openai_error:
+            warnings.append(f"OpenAI: {openai_error}. AI analysis will use audiovisual signals only")
+        ok = not openai_error and llm_name in openai_list
+        llm = ModelStatus(name=llm_name, installed=ok,
+                          detail=openai_error or ("" if ok else "Model not available to this OpenAI key"))
+        if not openai_error and not ok:
+            warnings.append(f"OpenAI model '{llm_name}' is not available to your API key")
+        if vision_name:
+            vok = not openai_error and vision_name in openai_list
+            vision = ModelStatus(name=vision_name, installed=vok,
+                                 detail=openai_error or ("" if vok else "Model not available to this OpenAI key"))
+            if not openai_error and not vok:
+                warnings.append(f"OpenAI vision model '{vision_name}' is not available: keyframe captions are disabled")
+    elif not reachable:
         warnings.append(f"Ollama is not reachable at {s.ollama_url}: AI analysis will use audiovisual signals only")
         llm = ModelStatus(name=llm_name, installed=False, detail="Ollama not reachable")
     else:
@@ -270,8 +306,7 @@ async def get_capabilities(
         if not ok:
             warnings.append(f"LLM model '{llm_name}' is not installed (ollama pull {llm_name})")
 
-    vision: ModelStatus | None = None
-    if vision_name:
+    if vision_name and not openai:
         if not reachable:
             vision = ModelStatus(name=vision_name, installed=False, detail="Ollama not reachable")
         else:
@@ -309,6 +344,9 @@ async def get_capabilities(
         has_libx264=caps.has_libx264,
         ollama_reachable=reachable,
         ollama_models=model_list,
+        llm_provider="openai" if openai else "ollama",
+        openai_configured=openai_key,
+        openai_models=openai_list,
         llm=llm,
         vision=vision,
         whisper=whisper,

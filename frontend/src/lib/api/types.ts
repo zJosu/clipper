@@ -365,10 +365,16 @@ export interface GenerationSettings {
   template_id: string | null;
 }
 
+export type LlmProvider = "ollama" | "openai";
+
 export interface AppSettings {
   default_generation: GenerationSettings;
+  /** Where the language/vision models run: local Ollama or the OpenAI API. null → server default. */
+  llm_provider: LlmProvider | null;
   llm_model: string | null;
   vision_model: string | null;
+  openai_llm_model: string | null;
+  openai_vision_model: string | null;
   vision_enabled: boolean;
   whisper_model: string | null;
   prefer_hw_encoder: boolean;
@@ -624,6 +630,11 @@ export interface Capabilities {
   has_libx264: boolean;
   ollama_reachable: boolean;
   ollama_models: string[];
+  llm_provider: LlmProvider;
+  /** An OpenAI API key is set (OPENAI_API_KEY in .env). */
+  openai_configured: boolean;
+  /** Models available to that key (listed only when the provider is OpenAI). */
+  openai_models: string[];
   llm: ModelStatus;
   vision: ModelStatus | null;
   whisper: ModelStatus;

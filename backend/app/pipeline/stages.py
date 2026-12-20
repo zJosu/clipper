@@ -54,6 +54,7 @@ from app.services.clips import (
     build_render_spec,
     clip_dir_path,
     effective_config,
+    make_llm_client,
     needs_translation,
     proxy_name,
     publish_clip,
@@ -93,8 +94,7 @@ def config() -> EffectiveConfig:
 
 
 def llm_client() -> Any:
-    settings = get_settings()
-    return svc("llm").LLMClient(settings.ollama_url, settings.llm_timeout_s)
+    return make_llm_client(config().llm_provider)
 
 
 def sub_progress(progress: ProgressFn, lo: float, hi: float, message: str = "") -> ProgressFn:
@@ -686,9 +686,11 @@ class AnalyzeStage(Stage):
         _, info = _require_media(ctx)
         skip_llm = bool(ctx.options.get("skip_llm"))
         model = None if skip_llm else config().llm_model
+        # YouTube chapters + "Most replayed" heatmap, mapped to work time (None for uploads / when unavailable)
+        audience = svc("audience").from_metadata(ctx.metadata, ctx.source_ranges, info.duration)
         params = analysis_params(
             instructions=ctx.instructions, settings=ctx.settings, llm_model=model, transcript=ctx.transcript,
-            scenes=ctx.scenes, visual=ctx.visual, vision=ctx.vision,
+            scenes=ctx.scenes, visual=ctx.visual, vision=ctx.vision, audience=audience,
         )
         analysis = ctx.cache.load("analysis", AnalysisResult, params)
         if analysis is None:
@@ -696,7 +698,7 @@ class AnalyzeStage(Stage):
             if not skip_llm:
                 assert model is not None
                 llm = llm_client()
-                ctx.progress(0.0, f"Checking local model {model}")
+                ctx.progress(0.0, f"Checking AI model {model}")
                 await llm.ensure_model(model)  # LLM_UNAVAILABLE / MODEL_NOT_INSTALLED → needs attention
             ctx.progress(0.0, "Waiting for the ML engine")
             async with ml_lock():
@@ -704,6 +706,7 @@ class AnalyzeStage(Stage):
                     transcript=ctx.transcript, scenes=ctx.scenes, visual=ctx.visual, audio=ctx.audio_signals,
                     vision=ctx.vision, duration=info.duration, instructions=ctx.instructions,
                     settings=ctx.settings, llm=llm, model=model, token=ctx.token, progress=ctx.progress,
+                    audience=audience,
                 )
             ctx.cache.save("analysis", analysis, params)
         else:

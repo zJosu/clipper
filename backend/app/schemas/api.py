@@ -265,6 +265,9 @@ class Capabilities(Model):
     has_libx264: bool
     ollama_reachable: bool
     ollama_models: list[str]
+    llm_provider: Literal["ollama", "openai"] = "ollama"  # where llm/vision run
+    openai_configured: bool = False  # an OpenAI API key is set (OPENAI_API_KEY in .env)
+    openai_models: list[str] = Field(default_factory=list)  # models available to that key (when provider=openai)
     llm: ModelStatus
     vision: ModelStatus | None
     whisper: ModelStatus

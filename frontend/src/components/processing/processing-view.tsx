@@ -60,6 +60,7 @@ function AttentionPanel({ job }: { job: JobRead }) {
   const code = String(error?.code ?? "");
   const detailModel = typeof error?.details?.model === "string" ? (error.details.model as string) : null;
   const model = detailModel ?? caps.data?.llm.name ?? null;
+  const openai = error?.details?.provider === "openai" || caps.data?.llm_provider === "openai";
   const notInstalled = code === "model_not_installed" || (caps.data?.ollama_reachable && caps.data && !caps.data.llm.installed);
 
   return (
@@ -69,14 +70,23 @@ function AttentionPanel({ job }: { job: JobRead }) {
           <BrainCircuit className="size-4" aria-hidden />
         </div>
         <div className="min-w-0 space-y-1">
-          <p className="text-sm font-semibold">The local AI model isn&apos;t available</p>
+          <p className="text-sm font-semibold">{openai ? "The OpenAI API isn’t available" : "The local AI model isn’t available"}</p>
           <p className="text-sm text-muted-foreground">
             {error?.message ?? "The analysis stage needs the local LLM."} Everything up to this point is saved.
           </p>
         </div>
       </div>
       <div className="space-y-2 pl-0 sm:pl-12">
-        {notInstalled && model ? (
+        {openai ? (
+          <p className="text-xs text-muted-foreground">
+            Fix it in{" "}
+            <Link href="/settings" className="font-medium text-foreground underline-offset-4 hover:underline">
+              Settings → AI provider
+            </Link>{" "}
+            (API key in the <span className="font-mono">.env</span> file, credit on platform.openai.com or another model),
+            or switch back to the local model, then retry.
+          </p>
+        ) : notInstalled && model ? (
           <>
             <p className="text-xs text-muted-foreground">Install the model with Ollama, then retry:</p>
             <CommandSnippet command={`ollama pull ${model}`} />

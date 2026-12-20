@@ -13,7 +13,6 @@ from sqlmodel import Session, col, select
 
 from app.api.deps import JobsDep, SessionDep, errors, get_clip, get_project
 from app.api.projects import validate_clip_range
-from app.config import get_settings
 from app.core.errors import AppError, ErrorCode, not_found
 from app.core.events import bus
 from app.models.tables import Clip, Job, Project, utcnow
@@ -43,6 +42,7 @@ from app.services.clips import (
     job_to_read,
     load_transcript,
     load_visual,
+    make_llm_client,
     needs_translation,
     project_media_info,
     project_settings,
@@ -65,9 +65,9 @@ def _clip_and_project(session: Session, clip_id: str) -> tuple[Clip, Project]:
 
 async def translate_track(track: SubtitleTrack, target: str, jobs: JobManager, session: Session) -> SubtitleTrack:
     """Translate a subtitle track with the local LLM (serialized with Whisper/LLM work through ``ml_lock``)."""
-    settings = get_settings()
-    llm = svc("llm").LLMClient(settings.ollama_url, settings.llm_timeout_s)
-    model = effective_config(session).llm_model
+    cfg = effective_config(session)
+    llm = make_llm_client(cfg.llm_provider)
+    model = cfg.llm_model
     await llm.ensure_model(model)
     async with jobs.ml_lock:
         translated: SubtitleTrack = await svc("subtitles").translate_track(track, target, llm, model)

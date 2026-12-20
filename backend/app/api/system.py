@@ -70,11 +70,16 @@ async def health() -> HealthResponse:
 
 @router.get("/system/capabilities", response_model=Capabilities, tags=["system"], responses=errors(503))
 async def capabilities(session: SessionDep) -> Capabilities:
-    """FFmpeg (encoders, libass), Ollama models, Whisper model, face detector, fonts and free disk space."""
+    """FFmpeg (encoders, libass), AI provider (Ollama or OpenAI) models, Whisper model, face detector, fonts and free disk space."""
     app = get_app_settings(session)
+    provider = app.llm_provider or get_settings().llm_provider
+    openai = provider == "openai"
     caps: Capabilities = await svc("capabilities").get_capabilities(
-        llm_model=app.llm_model, vision_model=app.vision_model, whisper_model=app.whisper_model,
+        llm_model=app.openai_llm_model if openai else app.llm_model,
+        vision_model=app.openai_vision_model if openai else app.vision_model,
+        whisper_model=app.whisper_model,
         vision_enabled=app.vision_enabled,
+        llm_provider=provider,
     )
     return caps
 

@@ -38,8 +38,9 @@ class SuggestHookResponse(Model):
 
 
 async def _llm_and_model(session: SessionDep) -> tuple[Any, str]:
-    model = effective_config(session).llm_model
-    llm = svc_publish.make_llm()
+    cfg = effective_config(session)
+    model = cfg.llm_model
+    llm = svc_publish.make_llm(cfg.llm_provider)
     await llm.ensure_model(model)
     return llm, model
 

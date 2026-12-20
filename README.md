@@ -70,6 +70,23 @@ Variables de entorno (ver `.env.example`, prefijo `CLIPPER_`): directorio de dat
 Ollama, modelos LLM/visión/Whisper, límites de concurrencia y reanudación automática. Los valores por defecto de
 generación se editan desde **Settings** en la interfaz.
 
+### IA local o en la nube (opcional)
+
+Por defecto todo corre en el Mac con Ollama: gratis y privado. Si lo prefieres, **Settings → AI provider → OpenAI
+API** usa la API de OpenAI para elegir momentos, escribir títulos, ganchos, textos de publicación y traducciones, y
+para describir fotogramas. Whisper, el audio y el vídeo siguen en local; a OpenAI solo se envían la transcripción y
+hasta 40 fotogramas pequeños (384 px) por vídeo.
+
+1. Crea una clave en platform.openai.com → API keys y añade crédito en Billing (la suscripción de ChatGPT no
+   incluye la API).
+2. Pon `OPENAI_API_KEY=sk-...` en el fichero `.env` de la raíz (está en `.gitignore`) y reinicia Clipper.
+3. Elige **OpenAI API** en Settings. Por defecto usa `gpt-6.2-sol` para el análisis y `gpt-6-luna` para los
+   fotogramas; puedes elegir cualquier modelo disponible para tu clave.
+
+Con OpenAI el análisis se hace en ventanas de 30 minutos en lugar de 4, así que un vídeo de una hora necesita 2
+peticiones en vez de 17 y Ollama no ocupa memoria. Si la clave falla o no queda crédito, el trabajo se pausa con
+**Retry** / **Continue without AI**, igual que cuando Ollama no responde.
+
 ## Arquitectura
 
 Ver [ARCHITECTURE.md](ARCHITECTURE.md). Resumen:

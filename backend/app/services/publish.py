@@ -28,7 +28,6 @@ from typing import Any
 
 from sqlmodel import Session, col, select
 
-from app.config import get_settings
 from app.core.errors import AppError, ErrorCode, not_found
 from app.core.proc import CancelToken
 from app.db import session_scope
@@ -542,9 +541,8 @@ async def hold_ml_lock(lock: asyncio.Semaphore, timeout: float | None = None) ->
         lock.release()
 
 
-def make_llm() -> Any:
-    settings = get_settings()
-    return _clips_svc().svc("llm").LLMClient(settings.ollama_url, settings.llm_timeout_s)
+def make_llm(provider: str = "ollama") -> Any:
+    return _clips_svc().make_llm_client(provider)
 
 
 async def generate_for_clip(
@@ -622,8 +620,9 @@ class PublishTextsRunner:
                                       extra_instructions=str(handle.payload.get("extra_instructions") or ""))
         handle.set_stages(self.plan_stages(JobKind.PUBLISH_TEXTS, {"clip_ids": clip_ids}))
         with session_scope() as s:
-            model = _clips_svc().effective_config(s).llm_model
-        llm = make_llm()
+            cfg = _clips_svc().effective_config(s)
+        model = cfg.llm_model
+        llm = make_llm(cfg.llm_provider)
         await llm.ensure_model(model, token=handle.token)
         done: list[str] = []
         skipped: list[str] = []

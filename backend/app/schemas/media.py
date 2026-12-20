@@ -33,6 +33,8 @@ class SourceMetadata(Model):
     filesize_approx: int | None = None  # bytes, best format
     language: str | None = None
     chapters: list[dict[str, float | str]] = Field(default_factory=list)
+    # YouTube "Most replayed" heatmap on the original timeline: [{start, end, value 0-1}] (~100 buckets)
+    heatmap: list[dict[str, float]] = Field(default_factory=list)
 
 
 class MediaStream(Model):
