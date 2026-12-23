@@ -21,6 +21,8 @@ from app.schemas.common import (
 from app.schemas.composition import (
     BrandTemplate,
     ClipSegment,
+    FillerSpec,
+    MotionSpec,
     PublishTexts,
     SourceRangeMap,
     TextOverlay,
@@ -188,6 +190,8 @@ class ClipRead(Model):
     zooms: list[ZoomEvent]
     publish: PublishTexts | None
     template_id: str | None
+    filler: FillerSpec | None = None  # split screen with a filler video (None = full frame)
+    motion: MotionSpec | None = None  # animated keywords / progress bar / call to action (HyperFrames)
     preview_url: str | None
     preview_stale: bool  # current settings differ from the rendered preview
     thumbnail_url: str | None
@@ -229,6 +233,10 @@ class ClipUpdate(Model):
     zooms: list[ZoomEvent] | None = Field(default=None, max_length=60)
     publish: PublishTexts | None = None
     template_id: str | None = None
+    # split screen: set to enable/change, send ``null`` explicitly to remove it (absent = unchanged)
+    filler: FillerSpec | None = None
+    # motion graphics layer: same convention (``null`` removes it, absent = unchanged)
+    motion: MotionSpec | None = None
 
 
 class RegenerateSubtitlesRequest(Model):
@@ -268,6 +276,7 @@ class Capabilities(Model):
     llm_provider: Literal["ollama", "openai"] = "ollama"  # where llm/vision run
     openai_configured: bool = False  # an OpenAI API key is set (OPENAI_API_KEY in .env)
     openai_models: list[str] = Field(default_factory=list)  # models available to that key (when provider=openai)
+    motion: ModelStatus | None = None  # motion graphics renderer (HyperFrames on Node.js)
     llm: ModelStatus
     vision: ModelStatus | None
     whisper: ModelStatus

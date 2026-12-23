@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # Storage
     data_dir: Path = REPO_DIR / "data"
     fonts_dir: Path = BACKEND_DIR / "assets" / "fonts"
+    # motion graphics layer (HyperFrames): Node package with the composition template, Node.js binary, workers
+    motion_dir: Path = REPO_DIR / "motion"
+    node_bin: str = "node"
+    motion_workers: int = Field(default=4, ge=1, le=8)
 
     # Binaries
     ffmpeg_bin: str = Field(default_factory=lambda: _default_ffmpeg("ffmpeg"))

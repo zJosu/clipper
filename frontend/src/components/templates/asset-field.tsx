@@ -13,7 +13,7 @@ import { formatBytes, formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml";
-const VIDEO_ACCEPT = ".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm";
+export const VIDEO_ACCEPT = ".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm";
 
 export function AssetThumb({ asset, className }: { asset: AssetRead | undefined; className?: string }) {
   if (!asset) {

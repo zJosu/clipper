@@ -44,6 +44,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fillers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Fillers
+         * @description Videos available for the split-screen format: built-in satisfying loops, uploaded videos and the imported
+         *     videos of other projects (e.g. gameplay). ``exclude_project`` hides the project being edited.
+         */
+        get: operations["list_fillers_api_fillers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/meta/content-types": {
         parameters: {
             query?: never;
@@ -758,6 +779,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/media/fillers/{kind}/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Filler Media
+         * @description Split-screen filler video (HTTP Range). Built-in loops are generated on first request (~10 s).
+         */
+        get: operations["filler_media_api_media_fillers__kind___ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/motion/index.html": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Motion Template
+         * @description The HyperFrames composition of the motion graphics layer in editor mode (``?editor=1``): the clip editor
+         *     embeds it in an iframe and drives it with ``postMessage`` (``spec`` / ``seek``), so the live preview runs the
+         *     same animation the render does.
+         */
+        get: operations["motion_template_api_media_motion_index_html_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/motion/gsap.min.js": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Motion Gsap
+         * @description GSAP runtime of the motion template (from the motion/ Node package).
+         */
+        get: operations["motion_gsap_api_media_motion_gsap_min_js_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/motion/fonts/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Motion Font
+         * @description Fonts of the motion template (only the ones it uses).
+         */
+        get: operations["motion_font_api_media_motion_fonts__file__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/templates": {
         parameters: {
             query?: never;
@@ -979,6 +1082,28 @@ export interface paths {
          *     ``[]`` when the signals show no emphasis.
          */
         post: operations["suggest_zooms_api_clips__clip_id__suggest_zooms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/clips/{clip_id}/suggest-motion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Motion
+         * @description Motion graphics for one clip: keywords with emojis at the moments they are said (word timing from the
+         *     transcript), plus a call to action, written by the LLM. Keeps the clip's look (style, accent, progress bar)
+         *     when it already has a layer. Without speech or LLM: measured emphasis only. Nothing is saved.
+         */
+        post: operations["suggest_motion_api_clips__clip_id__suggest_motion_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1230,6 +1355,7 @@ export interface components {
             openai_configured?: boolean;
             /** Openai Models */
             openai_models?: string[];
+            motion?: components["schemas"]["ModelStatus"] | null;
             llm: components["schemas"]["ModelStatus"];
             vision: components["schemas"]["ModelStatus"] | null;
             whisper: components["schemas"]["ModelStatus"];
@@ -1333,6 +1459,8 @@ export interface components {
             publish: components["schemas"]["PublishTexts"] | null;
             /** Template Id */
             template_id: string | null;
+            filler?: components["schemas"]["FillerSpec"] | null;
+            motion?: components["schemas"]["MotionSpec"] | null;
             /** Preview Url */
             preview_url: string | null;
             /** Preview Stale */
@@ -1433,6 +1561,8 @@ export interface components {
             publish?: components["schemas"]["PublishTexts"] | null;
             /** Template Id */
             template_id?: string | null;
+            filler?: components["schemas"]["FillerSpec"] | null;
+            motion?: components["schemas"]["MotionSpec"] | null;
         };
         /** ContentTypeOption */
         ContentTypeOption: {
@@ -1526,6 +1656,59 @@ export interface components {
              */
             include_attribution?: boolean;
         };
+        /**
+         * FillerOption
+         * @description A filler the user can pick (``GET /api/fillers``).
+         */
+        FillerOption: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "builtin" | "asset" | "project";
+            /** Ref */
+            ref: string;
+            /** Label */
+            label: string;
+            /** Duration */
+            duration?: number | null;
+            /** Media Url */
+            media_url: string;
+        };
+        /**
+         * FillerSpec
+         * @description Split screen: the clip fills one panel and a muted, looping *filler* video the other (gameplay, satisfying
+         *     loops…), the popular "talk on top, gameplay below" format. The clip panel is reframed to its own aspect
+         *     (e.g. 9:8 for half of a 9:16 frame) and subtitles sit on the seam between both panels.
+         *
+         *     ``kind``/``ref``: a built-in generated loop (``builtin``/name), an uploaded video (``asset``/asset id) or the
+         *     imported media of another project (``project``/project id, e.g. a gameplay video).
+         */
+        FillerSpec: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "builtin" | "asset" | "project";
+            /** Ref */
+            ref: string;
+            /**
+             * Ratio
+             * @default 0.5
+             */
+            ratio?: number;
+            /**
+             * Position
+             * @default bottom
+             * @enum {string}
+             */
+            position?: "bottom" | "top";
+            /**
+             * Offset
+             * @default 0
+             */
+            offset?: number;
+        };
         /** FontInfo */
         FontInfo: {
             /** Family */
@@ -1602,6 +1785,12 @@ export interface components {
             auto_zoom?: boolean;
             /** Template Id */
             template_id?: string | null;
+            filler?: components["schemas"]["FillerSpec"] | null;
+            /**
+             * Auto Motion
+             * @default true
+             */
+            auto_motion?: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1742,6 +1931,70 @@ export interface components {
              * @default
              */
             detail?: string;
+        };
+        /**
+         * MotionKeyword
+         * @description A key word that pops on screen while it is said (output time), with an optional emoji above it.
+         */
+        MotionKeyword: {
+            /** Id */
+            id: string;
+            /** T */
+            t: number;
+            /**
+             * Duration
+             * @default 1.2
+             */
+            duration?: number;
+            /** Text */
+            text: string;
+            /** Emoji */
+            emoji?: string | null;
+            /**
+             * Origin
+             * @default user
+             * @enum {string}
+             */
+            origin?: "ai" | "user";
+        };
+        /**
+         * MotionSpec
+         * @description Animated layer drawn over the clip (keywords with emojis, retention progress bar, end call to action).
+         *
+         *     Rendered by HyperFrames (``motion/template/index.html``) into a transparent video that FFmpeg overlays after
+         *     the captions; the editor plays the same template live. ``enabled=False`` keeps the content but renders nothing.
+         */
+        MotionSpec: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled?: boolean;
+            /**
+             * Style
+             * @default pop
+             * @enum {string}
+             */
+            style?: "pop" | "clean" | "neon";
+            /**
+             * Accent
+             * @default #FFD60A
+             */
+            accent?: string;
+            /** Keywords */
+            keywords?: components["schemas"]["MotionKeyword"][];
+            /**
+             * Progress Bar
+             * @default true
+             */
+            progress_bar?: boolean;
+            /** Cta */
+            cta?: string | null;
+            /**
+             * Cta Duration
+             * @default 2.5
+             */
+            cta_duration?: number;
         };
         /** OverlayStyle */
         OverlayStyle: {
@@ -2179,6 +2432,10 @@ export interface components {
             /** Chapters */
             chapters?: {
                 [key: string]: number | string;
+            }[];
+            /** Heatmap */
+            heatmap?: {
+                [key: string]: number;
             }[];
         };
         /**
@@ -2707,6 +2964,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_fillers_api_fillers_get: {
+        parameters: {
+            query?: {
+                exclude_project?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillerOption"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4458,6 +4746,162 @@ export interface operations {
             };
         };
     };
+    filler_media_api_media_fillers__kind___ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "builtin" | "asset" | "project";
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Video (supports HTTP Range → 206) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": unknown;
+                };
+            };
+            /** @description Partial content */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    motion_template_api_media_motion_index_html_get: {
+        parameters: {
+            query?: {
+                w?: number;
+                h?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    motion_gsap_api_media_motion_gsap_min_js_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    motion_font_api_media_motion_fonts__file__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_templates_api_templates_get: {
         parameters: {
             query?: never;
@@ -5055,6 +5499,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_motion_api_clips__clip_id__suggest_motion_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clip_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MotionSpec"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict (state does not allow this action) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Dependency unavailable (LLM, FFmpeg…) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

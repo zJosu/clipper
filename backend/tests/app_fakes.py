@@ -274,7 +274,13 @@ def build_fake_modules(state: FakeState) -> dict[str, types.ModuleType]:
 
         async def chat_json(self, model: str, system: str, user: str, schema: dict[str, Any], *,
                             images: Any = None, temperature: float = 0.2, token: Any = None) -> dict[str, Any]:
-            """Hooks (v2): one entry per clip id of the schema enum, ``Hook <id>``."""
+            """Hooks (v2): one entry per clip id of the schema enum, ``Hook <id>``. Motion graphics: the
+            first word of every clip as a keyword, with a call to action."""
+            if "clips" in schema["properties"]:
+                state.hit("chat_json_motion")
+                refs = schema["properties"]["clips"]["items"]["properties"]["id"]["enum"]
+                return {"clips": [{"id": r, "keywords": [{"word": 0, "text": f"Key {r}", "emoji": "🔥"}],
+                                   "cta": "Follow for more"} for r in refs]}
             state.hit("chat_json")
             if not state.llm_available:
                 raise AppError(ErrorCode.LLM_UNAVAILABLE, "Ollama is not running", recoverable=True)
@@ -459,4 +465,22 @@ def fake_services(monkeypatch: pytest.MonkeyPatch) -> FakeState:
     for name, mod in build_fake_modules(state).items():
         key = "app.core.capabilities" if name == "capabilities" else f"app.services.{name}"
         monkeypatch.setitem(sys.modules, key, mod)
+    _fake_motion_render(state, monkeypatch)
     return state
+
+
+def _fake_motion_render(state: FakeState, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the real (pure) motion helpers but never spawn Node/HyperFrames: the overlay render writes a stub."""
+    from app.services import motion
+
+    def render_overlay(dest: Path, spec: Any, duration: float, width: int, height: int, fps: float,
+                       token: CancelToken | None = None, progress: ProgressFn | None = None) -> Path:
+        state.hit("motion_render")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"motion")
+        if progress is not None:
+            progress(1.0, "")
+        return dest
+
+    monkeypatch.setattr(motion, "render_overlay", render_overlay)
+    monkeypatch.setattr(motion, "availability", lambda: (True, None))

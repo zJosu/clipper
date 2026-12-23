@@ -15,6 +15,7 @@ import { LIMITS } from "@/lib/api/constants";
 import { useCreateClip, useTranscript } from "@/lib/api/hooks";
 import type { ProjectRead, Segment } from "@/lib/api/types";
 import { formatDuration, formatTimestamp, parseTimestamp } from "@/lib/format";
+import { useSoloPlayback } from "@/lib/solo-playback";
 import { cn } from "@/lib/utils";
 
 import { languageLabel } from "@/components/settings/languages";
@@ -197,6 +198,7 @@ function TranscriptPanel({
 /** Source player with manual extraction (in/out points → POST /projects/{id}/clips) and transcript. */
 export function SourceTab({ project }: { project: ProjectRead }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  useSoloPlayback();
   const [time, setTime] = useState(0);
   const [inPoint, setInPoint] = useState<number | null>(null);
   const [outPoint, setOutPoint] = useState<number | null>(null);
@@ -298,6 +300,7 @@ export function SourceTab({ project }: { project: ProjectRead }) {
             ref={videoRef}
             src={src}
             controls
+            data-solo-playback=""
             preload="metadata"
             playsInline
             onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}

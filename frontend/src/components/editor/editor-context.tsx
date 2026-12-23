@@ -18,7 +18,7 @@ import type {
 import type { ClipDraftStore, DraftState } from "./draft-store";
 import type { PlayerController } from "./player-controller";
 
-export type InspectorTab = "clip" | "framing" | "subtitles" | "text" | "zoom" | "style" | "audio" | "publish" | "export";
+export type InspectorTab = "clip" | "framing" | "subtitles" | "text" | "zoom" | "motion" | "style" | "audio" | "publish" | "export";
 
 /** Element selected on the timeline / preview (Delete removes it). */
 export type Selection =

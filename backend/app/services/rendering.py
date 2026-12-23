@@ -5,8 +5,8 @@ v2 graph (``RenderSpec.segments`` set; all times after the concat are OUTPUT tim
   frame round(o_i·fps), so cuts never drift) + audio with an exact sample count and 10 ms micro-fades at every cut
   (half the transition for ``fade_black``) → ``concat`` → reframe (keyframes in output time) → zooms (§16.3,
   ``perspective`` with sub-pixel sampling) → transitions around the cuts (§16.4) → one ASS file (subtitles +
-  text overlays) → watermark → intro/outro bumpers (scaled/padded to the output size, silent audio when missing)
-  ``concat`` → loudness normalization (clip) → H.264 + AAC.
+  text overlays) → motion graphics layer (transparent HyperFrames render) → watermark → intro/outro bumpers
+  (scaled/padded to the output size, silent audio when missing) ``concat`` → loudness normalization (clip) → H.264 + AAC.
 
 Legacy graph (no segments): ``-ss`` + ``-t`` (frame accurate) → reframe on the original clip timeline → optional
 silence removal (``keep_segments``) → the same post-processing (zooms, ASS, watermark, bumpers).
@@ -75,6 +75,17 @@ def output_size(aspect: AspectRatio, resolution: Resolution) -> tuple[int, int]:
     if aw <= ah:
         return short, _even(short * ah / aw)
     return _even(short * aw / ah), short
+
+
+def filler_panels(out_h: int, ratio: float) -> tuple[int, int]:
+    """(clip panel height, filler panel height) of a split-screen frame; both even and summing to ``out_h``."""
+    main = min(max(_even(out_h * ratio), 2), out_h - 2)
+    return main, out_h - main
+
+
+def seam_y(position: str, ratio: float) -> float:
+    """Vertical position (fraction of the height) of the seam between the clip and the filler panel."""
+    return ratio if position == "bottom" else 1.0 - ratio
 
 
 def preview_size(aspect: AspectRatio) -> tuple[int, int]:
@@ -386,6 +397,8 @@ def _validate(spec: RenderSpec) -> None:
             raise AppError(ErrorCode.VALIDATION, f"Invalid zoom {z.start}–{z.end} ×{z.scale}")
     if spec.watermark_path and not Path(spec.watermark_path).is_file():
         raise AppError(ErrorCode.NOT_FOUND, f"Watermark image not found: {spec.watermark_path}")
+    if spec.motion_path and not Path(spec.motion_path).is_file():
+        raise AppError(ErrorCode.NOT_FOUND, f"Motion graphics layer not found: {spec.motion_path}")
     if spec.watermark_position not in WATERMARK_POSITIONS:
         raise AppError(ErrorCode.VALIDATION, f"Invalid watermark position '{spec.watermark_position}'")
     for p in (spec.intro_path, spec.outro_path):
@@ -546,11 +559,11 @@ def _segments_main(spec: RenderSpec, plan: RenderPlan, parts: list[str]) -> tupl
     return "[vcat]", "[acat]"
 
 
-def _legacy_main(spec: RenderSpec, parts: list[str]) -> tuple[str, str]:
+def _legacy_main(spec: RenderSpec, parts: list[str], panel_h: int | None = None) -> tuple[str, str]:
     """v1 graph: single seek, reframe on the original clip timeline, optional silence removal."""
     dur = spec.end - spec.start
     vf = build_video_filter(spec.reframe, spec.source_width, spec.source_height, spec.out_width,
-                            spec.out_height, dur)
+                            panel_h or spec.out_height, dur)
     parts.append("[0:v]null[vin]")
     parts.append(vf.replace("[vout]", "[vr]"))
     a_src = "[0:a]" if spec.source_has_audio else "[1:a]"
@@ -626,11 +639,17 @@ def _build(spec: RenderSpec) -> tuple[list[str], str, RenderPlan]:
     plan = plan_render(spec)
     parts: list[str] = []
     inputs: list[str] = []
+    # split screen: the clip (zooms and transitions included) is rendered into its panel, then stacked with the
+    # filler; subtitles, texts and the watermark are drawn on the whole frame afterwards
+    filler_h = 0
+    panel_h = spec.out_height
+    if spec.filler_path:
+        panel_h, filler_h = filler_panels(spec.out_height, spec.filler_ratio)
     if plan.mode == "segments":
         inputs += _segment_inputs(spec, plan)
         v_cat, a_cur = _segments_main(spec, plan, parts)
         vf = build_video_filter(spec.reframe, spec.source_width, spec.source_height, spec.out_width,
-                                spec.out_height, plan.main_duration)
+                                panel_h, plan.main_duration)
         parts.append(f"{v_cat}null[vin]")
         parts.append(vf.replace("[vout]", "[vr]"))
         v_cur = "[vr]"
@@ -640,7 +659,7 @@ def _build(spec: RenderSpec) -> tuple[list[str], str, RenderPlan]:
         inputs += ["-ss", f"{spec.start:.3f}", "-t", f"{dur:.3f}", "-i", spec.source_path]
         if not spec.source_has_audio:
             inputs += ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
-        v_cur, a_cur = _legacy_main(spec, parts)
+        v_cur, a_cur = _legacy_main(spec, parts, panel_h)
         n_inputs = 1 if spec.source_has_audio else 2
 
     bumpers = plan.intro is not None or plan.outro is not None
@@ -663,10 +682,39 @@ def _build(spec: RenderSpec) -> tuple[list[str], str, RenderPlan]:
         parts.append(f"[gl{gi}a][gl{gi}b]overlay=x='trunc({_n(jitter)}*(mod(n*37+13,17)/8-1))':y=0"
                      f":enable='between(t,{_n(a)},{_n(b)})'{out}")
         chain.label = out
+    if spec.filler_path:
+        fill_idx = n_inputs
+        n_inputs += 1
+        fr = _n(plan.fps)
+        frames = max(1, _jround(plan.main_duration * plan.fps))
+        inputs += ["-stream_loop", "-1", "-ss", _n(spec.filler_offset), "-i", spec.filler_path]
+        if plan.mode == "legacy":
+            chain.add(f"fps={fr}")
+        chain.add("setsar=1,format=yuv420p")
+        panel = chain.flush()
+        # cover-scale the filler into its panel, constant frame rate, exactly as many frames as the clip
+        parts.append(f"[{fill_idx}:v]scale={spec.out_width}:{filler_h}:force_original_aspect_ratio=increase"
+                     f":flags=bicubic,crop={spec.out_width}:{filler_h},setsar=1,fps={fr},"
+                     f"trim=end_frame={frames},setpts=PTS-STARTPTS,format=yuv420p[fill]")
+        top, bottom = (panel, "[fill]") if spec.filler_position == "bottom" else ("[fill]", panel)
+        out = chain.new_label()
+        parts.append(f"{top}{bottom}vstack=inputs=2:shortest=1{out}")
+        chain.label = out
     if spec.ass_path:
         fonts_dir = spec.fonts_dir or str(get_settings().fonts_dir)
         chain.add(f"subtitles=filename={escape_filter_value(str(Path(spec.ass_path).resolve()))}"
                   f":fontsdir={escape_filter_value(str(Path(fonts_dir).resolve()))}")
+    if spec.motion_path:
+        # transparent HyperFrames render (output size and fps, t = 0 at the first output frame) over everything
+        # drawn so far; it ends with the clip (or earlier: the frame then shows the clip alone)
+        mo_idx = n_inputs
+        n_inputs += 1
+        inputs += ["-i", spec.motion_path]
+        src = chain.flush()
+        parts.append(f"[{mo_idx}:v]setpts=PTS-STARTPTS[mo]")
+        out = chain.new_label()
+        parts.append(f"{src}[mo]overlay=x=0:y=0:format=auto:eof_action=pass{out}")
+        chain.label = out
     if spec.watermark_path:
         wm_idx = n_inputs
         n_inputs += 1
@@ -880,6 +928,7 @@ def spec_hash(spec: RenderSpec) -> str:
     data["_v"] = RENDER_VERSION
     if spec.ass_path and Path(spec.ass_path).is_file():
         data["ass_path"] = hashlib.sha256(Path(spec.ass_path).read_bytes()).hexdigest()
+    # (``motion_path`` needs no file signature: its name already embeds a hash of the layer's content)
     for key in ("watermark_path", "intro_path", "outro_path"):
         value = getattr(spec, key)
         if value and Path(value).is_file():

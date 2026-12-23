@@ -94,6 +94,8 @@ class Clip(SQLModel, table=True):
     zooms: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON))  # ZoomEvent[]
     publish: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))  # PublishTexts
     template_id: str | None = None
+    filler: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))  # FillerSpec (split screen)
+    motion: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))  # MotionSpec (motion graphics)
 
     # Human review
     reviewed: bool = False

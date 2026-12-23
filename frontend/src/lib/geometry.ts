@@ -206,6 +206,27 @@ export function splitLayout(
   };
 }
 
+/**
+ * Split-screen filler (backend `filler_panels` / `seam_y`): height of the clip panel and of the filler panel in an
+ * output `outH` px tall (both even), and where the clip panel starts.
+ */
+export function fillerPanels(
+  outH: number,
+  ratio: number,
+  position: "bottom" | "top",
+): { mainH: number; fillerH: number; mainY: number; fillerY: number; seam: number } {
+  const mainH = Math.min(Math.max(even(outH * ratio), 2), outH - 2);
+  const fillerH = outH - mainH;
+  const top = position === "top";
+  return {
+    mainH,
+    fillerH,
+    mainY: top ? fillerH : 0,
+    fillerY: top ? 0 : mainH,
+    seam: top ? 1 - ratio : ratio,
+  };
+}
+
 /** Region keeping the panel aspect (normalized units), centered at (cx, cy) and clamped — used when dragging. */
 export function moveRegion(region: SplitRegion, cx: number, cy: number): SplitRegion {
   const w = clamp(region.w, 0.01, 1);

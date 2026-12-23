@@ -1,6 +1,6 @@
 "use client";
 
-import { Captions, Crop, Download, FileText, Palette, Send, Type, Volume2, ZoomIn } from "lucide-react";
+import { Captions, Crop, Download, FileText, Palette, Send, Sparkles, Type, Volume2, ZoomIn } from "lucide-react";
 import type { ComponentType } from "react";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -10,6 +10,7 @@ import { AudioTab } from "./audio-tab";
 import { ClipTab } from "./clip-tab";
 import { ExportTab } from "./export-tab";
 import { FramingTab } from "./framing-tab";
+import { MotionTab } from "./motion-tab";
 import { PublishTab } from "./publish-tab";
 import { StyleTab } from "./style-tab";
 import { SubtitlesTab } from "./subtitles-tab";
@@ -22,6 +23,7 @@ const TABS: Array<{ id: InspectorTab; label: string; icon: ComponentType<{ class
   { id: "subtitles", label: "Subtitles", icon: Captions },
   { id: "text", label: "Text", icon: Type },
   { id: "zoom", label: "Zoom", icon: ZoomIn },
+  { id: "motion", label: "Viral", icon: Sparkles },
   { id: "style", label: "Style", icon: Palette },
   { id: "audio", label: "Audio", icon: Volume2 },
   { id: "publish", label: "Publish", icon: Send },
@@ -59,6 +61,9 @@ export function Inspector() {
           </TabsContent>
           <TabsContent value="zoom" className="animate-fade-in">
             <ZoomTab />
+          </TabsContent>
+          <TabsContent value="motion" className="animate-fade-in">
+            <MotionTab />
           </TabsContent>
           <TabsContent value="style" className="animate-fade-in">
             <StyleTab />

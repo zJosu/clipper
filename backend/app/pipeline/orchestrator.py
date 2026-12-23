@@ -40,15 +40,18 @@ from app.schemas.common import ClipStatus, JobKind, StageStatus
 from app.schemas.editing import ExportSettings, ReframePlan, SubtitleStyle, SubtitleTrack
 from app.services.clips import (
     clip_brand,
+    clip_motion,
     clip_overlays,
     clip_segments,
     clip_zooms,
     effective_config,
+    filler_render_fields,
     load_audio_signals,
     project_media_info,
     project_settings,
     project_source_ranges,
     publish_clip,
+    style_for_filler,
     svc,
     translate_clip_subtitles,
 )
@@ -321,7 +324,7 @@ async def export_one(
         source=info,
         reframe=ReframePlan.model_validate(clip.reframe or {}),
         subtitle_track=SubtitleTrack.model_validate(clip.subtitle_track) if clip.subtitle_track else None,
-        subtitle_style=SubtitleStyle.model_validate(clip.subtitle_style or {}),
+        subtitle_style=style_for_filler(SubtitleStyle.model_validate(clip.subtitle_style or {}), clip),
         subtitles_enabled=clip.subtitles_enabled,
         volume=clip.volume,
         settings=es,
@@ -350,6 +353,8 @@ async def export_one(
         outro=brand.outro,
         asset_paths=dict(brand.asset_paths or {}),
         source_ranges=project_source_ranges(project),
+        filler_fields=await asyncio.to_thread(filler_render_fields, clip, generate=True),
+        motion=clip_motion(clip),
     )
     output = await asyncio.to_thread(export.export_clip, inp, handle.token, progress)
     video, files = _output_files(output)

@@ -125,6 +125,7 @@ function FragmentPicker({ onDone }: { onDone: () => void }) {
           ref={videoRef}
           src={source.url}
           controls
+          data-solo-playback=""
           playsInline
           preload="auto"
           className="aspect-video w-full rounded-md bg-black"

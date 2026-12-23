@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from importlib.metadata import PackageNotFoundError, version
 from typing import Literal
@@ -10,8 +11,10 @@ from fastapi import APIRouter
 
 from app.api.deps import SessionDep, errors
 from app.config import get_settings
+from app.db import session_scope
 from app.schemas.api import Capabilities, ContentTypeOption
 from app.schemas.common import Model
+from app.schemas.composition import FillerOption
 from app.schemas.editing import SubtitleStyle
 from app.schemas.settings import CONTENT_TYPES
 from app.services.clips import get_app_settings, svc
@@ -82,6 +85,20 @@ async def capabilities(session: SessionDep) -> Capabilities:
         llm_provider=provider,
     )
     return caps
+
+
+@router.get("/fillers", response_model=list[FillerOption], tags=["meta"])
+async def list_fillers(exclude_project: str | None = None) -> list[FillerOption]:
+    """Videos available for the split-screen format: built-in satisfying loops, uploaded videos and the imported
+    videos of other projects (e.g. gameplay). ``exclude_project`` hides the project being edited."""
+    options: list[FillerOption] = await asyncio.to_thread(_filler_options, exclude_project)
+    return options
+
+
+def _filler_options(exclude_project: str | None) -> list[FillerOption]:
+    with session_scope() as s:
+        result: list[FillerOption] = svc("fillers").list_options(s, exclude_project)
+        return result
 
 
 @router.get("/meta/content-types", response_model=list[ContentTypeOption], tags=["meta"])

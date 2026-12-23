@@ -83,6 +83,7 @@ export type ErrorCode =
   | "validation_error"
   | "not_reviewed"
   | "internal_error"
+  | "motion_unavailable"
   // client-side only
   | "network_error"
   | "http_error"
@@ -114,6 +115,8 @@ export interface SourceMetadata {
   filesize_approx: number | null;
   language: string | null;
   chapters: Array<Record<string, number | string>>;
+  /** YouTube "Most replayed" buckets: {start_time, end_time, value 0–1} */
+  heatmap: Array<Record<string, number>>;
 }
 
 export interface MediaStream {
@@ -363,6 +366,10 @@ export interface GenerationSettings {
   auto_hook: boolean;
   auto_zoom: boolean;
   template_id: string | null;
+  /** split screen: filler video stacked with every new clip (null → full-frame clips) */
+  filler: FillerSpec | null;
+  /** AI motion graphics (keywords + emoji, progress bar, end call to action) on every new clip */
+  auto_motion: boolean;
 }
 
 export type LlmProvider = "ollama" | "openai";
@@ -550,6 +557,10 @@ export interface ClipRead {
   zooms: ZoomEvent[];
   publish: PublishTexts | null;
   template_id: string | null;
+  /** split screen: muted looping video in the other half of the frame */
+  filler: FillerSpec | null;
+  /** motion graphics layer (rendered with HyperFrames over the captions) */
+  motion: MotionSpec | null;
   preview_url: string | null;
   /** current settings differ from the rendered preview */
   preview_stale: boolean;
@@ -591,6 +602,10 @@ export interface ClipUpdate {
   zooms?: ZoomEvent[] | null;
   publish?: PublishTexts | null;
   template_id?: string | null;
+  /** explicit null removes the filler; absent → unchanged */
+  filler?: FillerSpec | null;
+  /** explicit null removes the motion layer; absent → unchanged */
+  motion?: MotionSpec | null;
 }
 
 export interface RegenerateSubtitlesRequest {
@@ -639,6 +654,8 @@ export interface Capabilities {
   vision: ModelStatus | null;
   whisper: ModelStatus;
   face_detector: ModelStatus;
+  /** HyperFrames motion graphics renderer (Node.js + motion/ package) */
+  motion: ModelStatus | null;
   fonts: string[];
   disk_free_gb: number;
   data_dir: string;
@@ -859,6 +876,59 @@ export interface BrandTemplateRead extends BrandTemplate {
 
 export interface TemplateWrite extends BrandTemplate {
   is_default?: boolean;
+}
+
+/** Where a split-screen filler video comes from: a built-in loop, an uploaded video asset or another project. */
+export type FillerKind = "builtin" | "asset" | "project";
+
+export interface FillerSpec {
+  kind: FillerKind;
+  /** built-in name, asset id or project id */
+  ref: string;
+  /** share of the output height for the clip, 0.3–0.75 */
+  ratio: number;
+  /** where the filler panel goes */
+  position: "bottom" | "top";
+  /** seconds into the filler video (wrapped to its length) */
+  offset: number;
+}
+
+/** Motion graphics (HyperFrames): look of the layer. */
+export type MotionStyle = "pop" | "clean" | "neon";
+
+/** A word that pops on screen (output time), with an optional emoji. */
+export interface MotionKeyword {
+  id: string;
+  /** seconds, output time */
+  t: number;
+  /** 0.4–4 s */
+  duration: number;
+  /** 1–28 chars */
+  text: string;
+  emoji: string | null;
+  origin: "ai" | "user";
+}
+
+export interface MotionSpec {
+  enabled: boolean;
+  style: MotionStyle;
+  /** #RRGGBB */
+  accent: string;
+  /** ≤ 24 */
+  keywords: MotionKeyword[];
+  progress_bar: boolean;
+  /** call to action shown at the end (≤ 48 chars) */
+  cta: string | null;
+  /** 1.5–5 s */
+  cta_duration: number;
+}
+
+export interface FillerOption {
+  kind: FillerKind;
+  ref: string;
+  label: string;
+  duration: number | null;
+  media_url: string;
 }
 
 export interface AssetRead {

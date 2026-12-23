@@ -167,6 +167,15 @@ class RenderSpec(Model):
     intro_duration: float | None = None
     outro_path: str | None = None
     outro_duration: float | None = None
+    # Split screen (``FillerSpec``): the clip is reframed into a panel of ``filler_ratio`` × height and a muted
+    # filler video, looped from ``filler_offset``, fills the rest (``filler_position``: "bottom" or "top").
+    filler_path: str | None = None
+    filler_ratio: float = Field(default=0.5, ge=0.3, le=0.75)
+    filler_position: Literal["bottom", "top"] = "bottom"
+    filler_offset: float = Field(default=0.0, ge=0)
+    # Motion graphics: transparent video (HyperFrames render of ``MotionSpec``, output size and fps, starting at
+    # output time 0) overlaid after the captions and before the watermark.
+    motion_path: str | None = None
     preview: bool = False  # lower quality / faster encoder settings
     encoder: Literal["h264_videotoolbox", "libx264"] = "h264_videotoolbox"
     video_bitrate_mbps: float | None = None

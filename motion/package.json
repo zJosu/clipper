@@ -1,0 +1,12 @@
+{
+  "name": "clipper-motion",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Motion graphics layer of Clipper: one HyperFrames composition (template/index.html) rendered to a transparent overlay",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.19" },
+  "dependencies": {
+    "gsap": "3.15.1",
+    "hyperframes": "0.10.64"
+  }
+}

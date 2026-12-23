@@ -330,12 +330,20 @@ async def get_capabilities(
     if not fonts:
         warnings.append(f"No subtitle fonts found in {s.fonts_dir}")
 
+    from app.services import motion as motion_svc
+
+    motion_ok, motion_problem = await asyncio.to_thread(motion_svc.availability)
+    motion = ModelStatus(name="HyperFrames", installed=motion_ok, detail=motion_problem or "")
+    if not motion_ok:
+        warnings.append(f"Motion graphics unavailable: {motion_problem}")
+
     root = data_dir()
     free_gb = disk_free_bytes(root) / GB
     if free_gb < s.min_free_disk_gb:
         warnings.append(f"Low disk space: {free_gb:.1f} GB free (minimum {s.min_free_disk_gb:.1f} GB)")
 
     return Capabilities(
+        motion=motion,
         ffmpeg_path=caps.path,
         ffmpeg_version=caps.version,
         ffmpeg_ok=caps.ok,

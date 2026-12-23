@@ -50,6 +50,7 @@ import { useDeleteClip, useRenderPreview, useUpdateClip } from "@/lib/api/hooks"
 import type { ClipRead, SourceRangeMap } from "@/lib/api/types";
 import { formatDuration } from "@/lib/format";
 import { hasPartialSource, workSpanToOrig } from "@/lib/source-ranges";
+import { useSoloPlayback } from "@/lib/solo-playback";
 import { cn } from "@/lib/utils";
 
 import { editorHref, useStartExport } from "./clip-actions";
@@ -82,6 +83,7 @@ export interface ClipCardProps {
 /** Vertical clip card: hover-to-play preview, scores, rationale and actions. */
 export function ClipCard({ clip, selected, onSelectedChange, showProject, sourceRanges, className }: ClipCardProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  useSoloPlayback();
   const [withSound, setWithSound] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -155,8 +157,13 @@ export function ClipCard({ clip, selected, onSelectedChange, showProject, source
               playsInline
               loop
               muted
+              data-solo-playback=""
               onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
+              onPause={() => {
+                // also when another player started (only one plays at a time): back to hover previews
+                setPlaying(false);
+                setWithSound(false);
+              }}
               className="absolute inset-0 size-full object-cover"
             />
             <button

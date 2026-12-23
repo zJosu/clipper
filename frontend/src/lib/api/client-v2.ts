@@ -10,7 +10,9 @@ import type {
   BatchProjectResult,
   BrandTemplateRead,
   ClipRead,
+  FillerOption,
   JobRead,
+  MotionSpec,
   PublishTextsRequest,
   Storyboard,
   StoryboardRequest,
@@ -43,6 +45,13 @@ export const apiV2 = {
     apply: (body: ApplyTemplateRequest) =>
       apiFetch<ClipRead[]>("/api/templates/apply", { method: "POST", body }),
   },
+  fillers: {
+    list: (excludeProject?: string | null, signal?: AbortSignal) =>
+      apiFetch<FillerOption[]>(
+        excludeProject ? `/api/fillers?exclude_project=${enc(excludeProject)}` : "/api/fillers",
+        { signal },
+      ),
+  },
   assets: {
     list: (signal?: AbortSignal) => apiFetch<AssetRead[]>("/api/assets", { signal }),
     remove: (id: string) => apiFetch<void>(`/api/assets/${enc(id)}`, { method: "DELETE", responseType: "none" }),
@@ -53,6 +62,8 @@ export const apiV2 = {
     suggestHook: (id: string) =>
       apiFetch<SuggestHookResponse>(`/api/clips/${enc(id)}/suggest-hook`, { method: "POST" }),
     suggestZooms: (id: string) => apiFetch<ZoomEvent[]>(`/api/clips/${enc(id)}/suggest-zooms`, { method: "POST" }),
+    suggestMotion: (id: string) =>
+      apiFetch<MotionSpec>(`/api/clips/${enc(id)}/suggest-motion`, { method: "POST" }),
   },
 } as const;
 

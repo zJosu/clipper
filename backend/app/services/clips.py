@@ -37,7 +37,7 @@ from app.core.cache import ArtifactCache
 from app.core.errors import AppError, ErrorCode
 from app.core.events import bus
 from app.core.paths import atomic_write_text, data_dir, slugify
-from app.core.proc import CancelToken
+from app.core.proc import CancelToken, ProgressFn, noop_progress
 from app.db import session_scope
 from app.logging_setup import ctx
 from app.models.tables import AppSettingRow, Clip, Job, Project, utcnow
@@ -60,7 +60,15 @@ from app.schemas.api import (
     StageState,
 )
 from app.schemas.common import ClipOrigin, ClipStatus, JobKind, JobStatus, ProjectStatus, SourceType
-from app.schemas.composition import ClipSegment, PublishTexts, SourceRangeMap, TextOverlay, ZoomEvent
+from app.schemas.composition import (
+    ClipSegment,
+    FillerSpec,
+    MotionSpec,
+    PublishTexts,
+    SourceRangeMap,
+    TextOverlay,
+    ZoomEvent,
+)
 from app.schemas.editing import (
     ExportSettings,
     ReframePlan,
@@ -153,6 +161,71 @@ def clip_overlays(clip: Clip) -> list[TextOverlay]:
 
 def clip_zooms(clip: Clip) -> list[ZoomEvent]:
     return _parse_list(ZoomEvent, clip.zooms)
+
+
+def clip_motion(clip: Clip) -> MotionSpec | None:
+    return _parse(MotionSpec, clip.motion)
+
+
+def motion_render_fields(clip: Clip, *, out_w: int, out_h: int, fps: float, kind: str,
+                         directory: Path) -> dict[str, Any]:
+    """``RenderSpec.motion_path`` of a clip (``{}`` without a visible motion layer). Pure: the overlay file is
+    named after its content hash and rendered later by :func:`ensure_motion_overlay`."""
+    motion = clip_motion(clip)
+    if motion is None or not motion.visible:
+        return {}
+    duration = segments_duration(clip_segments(clip))
+    path = svc("motion").overlay_path(directory, kind, motion, duration, out_w, out_h, fps)
+    return {"motion_path": str(path)}
+
+
+def ensure_motion_overlay(clip: Clip, spec: RenderSpec, token: CancelToken | None = None,
+                          progress: ProgressFn = noop_progress) -> None:
+    """Render the motion overlay referenced by ``spec`` when it does not exist yet (blocking: run in a thread)."""
+    motion = clip_motion(clip)
+    if not spec.motion_path or Path(spec.motion_path).is_file() or motion is None:
+        progress(1.0, "")
+        return
+    duration = segments_duration(clip_segments(clip))
+    svc("motion").render_overlay(Path(spec.motion_path), motion, duration, spec.out_width, spec.out_height,
+                                 spec.fps, token, progress)
+
+
+def clip_filler(clip: Clip) -> FillerSpec | None:
+    return _parse(FillerSpec, clip.filler)
+
+
+def filler_render_fields(clip: Clip, *, generate: bool) -> dict[str, Any]:
+    """``RenderSpec`` split-screen fields of a clip (``{}`` without a filler).
+
+    ``generate=False`` (preview staleness, pure): built-in loops are referenced by their path without generating
+    them and a filler whose file disappeared is ignored. ``generate=True`` (rendering): built-in loops are generated
+    on first use and a missing filler raises ``NOT_FOUND`` with a message for the user.
+    """
+    spec = clip_filler(clip)
+    if spec is None:
+        return {}
+    fillers = svc("fillers")
+    try:
+        with session_scope() as s:
+            path = (fillers.builtin_path(spec.ref) if spec.kind == "builtin" and not generate
+                    else fillers.resolve(spec, s))
+            duration = fillers.filler_duration(spec, s)
+    except AppError:
+        if generate:
+            raise
+        return {}
+    return {"filler_path": str(path), "filler_ratio": spec.ratio, "filler_position": spec.position,
+            "filler_offset": fillers.wrapped_offset(spec.offset, duration)}
+
+
+def style_for_filler(style: SubtitleStyle, clip: Clip) -> SubtitleStyle:
+    """Subtitles of a split-screen clip sit on the seam between the clip and the filler panel."""
+    spec = clip_filler(clip)
+    if spec is None:
+        return style
+    seam = spec.ratio if spec.position == "bottom" else 1.0 - spec.ratio
+    return style.model_copy(update={"position_y": round(min(max(seam, 0.05), 0.95), 4)})
 
 
 def project_source_ranges(project: Project) -> list[SourceRangeMap]:
@@ -578,6 +651,8 @@ def clip_to_read(clip: Clip, project: Project | None) -> ClipRead:
         zooms=clip_zooms(clip),
         publish=_parse(PublishTexts, clip.publish),
         template_id=clip.template_id,
+        filler=clip_filler(clip),
+        motion=clip_motion(clip),
         preview_url=preview_url,
         preview_stale=preview_is_stale(clip, project) if project else True,
         thumbnail_url=thumb_url,
@@ -694,7 +769,7 @@ def build_render_spec(
     overlays = clip_overlays(clip)
     if burn_subs or overlays:
         subtitles = svc("subtitles")
-        style = _parse(SubtitleStyle, clip.subtitle_style or {}) or SubtitleStyle()
+        style = style_for_filler(_parse(SubtitleStyle, clip.subtitle_style or {}) or SubtitleStyle(), clip)
         timed = None
         if burn_subs and track is not None:
             timed = subtitles.retime_track(track, keep) if keep else track
@@ -745,6 +820,9 @@ def build_render_spec(
         segments=render_segments_of(segments) if multi else None,
         zooms=render_zooms_of(clip_zooms(clip)),
         **brand.fields,
+        **filler_render_fields(clip, generate=write_files),
+        **motion_render_fields(clip, out_w=out_w, out_h=out_h, fps=fps, kind="preview" if preview else "export",
+                               directory=cdir),
         preview=preview,
         encoder=rendering.choose_encoder(prefer_hw),
         video_bitrate_mbps=None if preview else es.video_bitrate_mbps,

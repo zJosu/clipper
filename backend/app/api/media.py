@@ -1,18 +1,21 @@
-"""Media files: source video, previews (HTTP Range via Starlette ``FileResponse``), thumbnails, exports, fonts."""
+"""Media files: source video, previews (HTTP Range via Starlette ``FileResponse``), thumbnails, exports, fonts, and the
+motion graphics template played live by the editor."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Query
+from fastapi.responses import FileResponse, HTMLResponse
 
 from app.api.deps import SessionDep, errors, get_clip, get_project
 from app.config import get_settings
 from app.core.errors import not_found
 from app.core.paths import data_dir, is_within
-from app.services.clips import export_basename
+from app.schemas.composition import FillerSpec
+from app.services.clips import export_basename, svc
 
 router = APIRouter(prefix="/api/media", tags=["media"])
 
@@ -94,3 +97,48 @@ async def font_file(file: str) -> FileResponse:
     """Bundled font file (for ``@font-face``)."""
     root = get_settings().fonts_dir
     return _serve(str(root / Path(file).name), "Font", file, root=root, cache="public, max-age=604800")
+
+
+@router.get("/fillers/{kind}/{ref}", response_class=FileResponse, responses=VIDEO_RESPONSES)
+async def filler_media(kind: Literal["builtin", "asset", "project"], ref: str, session: SessionDep) -> FileResponse:
+    """Split-screen filler video (HTTP Range). Built-in loops are generated on first request (~10 s)."""
+    fillers = svc("fillers")
+    spec = FillerSpec(kind=kind, ref=ref)
+    if kind == "builtin":
+        path = await asyncio.to_thread(fillers.ensure_builtin, ref)
+    else:
+        path = fillers.resolve(spec, session)
+    return _serve(str(path), "Filler video", f"{kind}/{ref}", cache="max-age=3600")
+
+
+# --------------------------------------------------------------------------- motion graphics template (editor)
+@router.get("/motion/index.html", response_class=HTMLResponse, responses=errors(404))
+async def motion_template(w: int = Query(default=1080, ge=16, le=4096),
+                          h: int = Query(default=1920, ge=16, le=4096)) -> HTMLResponse:
+    """The HyperFrames composition of the motion graphics layer in editor mode (``?editor=1``): the clip editor
+    embeds it in an iframe and drives it with ``postMessage`` (``spec`` / ``seek``), so the live preview runs the
+    same animation the render does."""
+    motion = svc("motion")
+    if not motion.template_file().is_file():
+        raise not_found("Motion template", "index.html")
+    html = await asyncio.to_thread(motion.editor_template_html, w, h)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/motion/gsap.min.js", responses=errors(404))
+async def motion_gsap() -> FileResponse:
+    """GSAP runtime of the motion template (from the motion/ Node package)."""
+    path = svc("motion").gsap_file()
+    if not path.is_file():
+        raise not_found("GSAP runtime", "gsap.min.js")
+    return FileResponse(path, media_type="text/javascript", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/motion/fonts/{file}", response_class=FileResponse, responses=errors(404))
+async def motion_font(file: str) -> FileResponse:
+    """Fonts of the motion template (only the ones it uses)."""
+    path = svc("motion").font_file(Path(file).name)
+    if path is None:
+        raise not_found("Font", file)
+    root = get_settings().fonts_dir
+    return _serve(str(path), "Font", file, root=root, cache="public, max-age=604800")

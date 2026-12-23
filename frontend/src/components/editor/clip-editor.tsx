@@ -20,6 +20,7 @@ import {
   useWaveform,
 } from "@/lib/api/hooks";
 import type { ClipRead, ProjectRead, ReframeMethod } from "@/lib/api/types";
+import { useOnSoloPlay } from "@/lib/solo-playback";
 
 import { ClipDraftStore } from "./draft-store";
 import {
@@ -161,6 +162,8 @@ function EditorWorkspace({ clip, project }: { clip: ClipRead; project: ProjectRe
       }),
   );
   const [controller] = useState(() => new PlayerController());
+  // another player started (clip card, fragment picker…): only one plays at a time
+  useOnSoloPlay(useCallback(() => controller.pause(), [controller]));
 
   // server snapshots (WebSocket clip.updated, refetches) → draft
   useEffect(() => {

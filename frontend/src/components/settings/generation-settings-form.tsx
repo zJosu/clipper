@@ -4,6 +4,7 @@ import { Check, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
 
+import { FillerPicker } from "@/components/fillers/filler-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
@@ -166,6 +167,13 @@ export function GenerationSettingsForm({ value, onChange, disabled, compact, cla
           onCheckedChange={(v) => set("auto_zoom", v)}
           disabled={disabled}
         />
+        <ToggleRow
+          label="Motion graphics (AI)"
+          description="Key words pop on screen with an emoji, plus a progress bar and an end call to action (editable)."
+          checked={value.auto_motion}
+          onCheckedChange={(v) => set("auto_motion", v)}
+          disabled={disabled}
+        />
       </div>
 
       <TemplateField
@@ -174,6 +182,14 @@ export function GenerationSettingsForm({ value, onChange, disabled, compact, cla
         disabled={disabled}
         className={cn(!compact && "md:col-span-2")}
       />
+
+      <Field label="Split screen" className={cn(!compact && "md:col-span-2")}>
+        <FillerPicker value={value.filler} onChange={(v) => set("filler", v)} disabled={disabled} />
+        <p className="text-xs text-muted-foreground">
+          Every new clip shares the frame with this muted looping video (gameplay, satisfying loops…). Each clip starts the
+          filler at a different point; you can change or remove it per clip in the editor.
+        </p>
+      </Field>
 
       {value.subtitles_enabled ? (
         <SubtitlePresetField

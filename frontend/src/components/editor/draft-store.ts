@@ -48,6 +48,8 @@ export const DRAFT_FIELDS = [
   "zooms",
   "publish",
   "template_id",
+  "filler",
+  "motion",
 ] as const satisfies ReadonlyArray<keyof ClipUpdate & keyof ClipRead>;
 
 export type DraftField = (typeof DRAFT_FIELDS)[number];

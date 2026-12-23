@@ -10,6 +10,7 @@ import {
   cropRect,
   cropSize,
   cropToCss,
+  fillerPanels,
   interpolateCenter,
   outputSize,
   previewSize,
@@ -146,5 +147,26 @@ describe("geometry", () => {
     expect(css.h).toBeCloseTo(540, 6);
     expect(css.x).toBeCloseTo(-328.5, 6);
     expect(css.y).toBeCloseTo(0, 6);
+  });
+});
+
+describe("fillerPanels (backend filler_panels / seam_y)", () => {
+  it.each([
+    [1920, 0.5, 960, 960],
+    [1920, 0.6, 1152, 768],
+    [1920, 0.3, 576, 1344],
+    [1350, 0.5, 676, 674],
+  ])("out %i at %f → clip %i + filler %i", (outH, ratio, mainH, fillerH) => {
+    const p = fillerPanels(outH, ratio, "bottom");
+    expect([p.mainH, p.fillerH]).toEqual([mainH, fillerH]);
+    expect(p.mainH % 2).toBe(0);
+    expect(p.fillerH % 2).toBe(0);
+  });
+
+  it("places the panels and the seam", () => {
+    expect(fillerPanels(1920, 0.6, "bottom")).toMatchObject({ mainY: 0, fillerY: 1152, seam: 0.6 });
+    const top = fillerPanels(1920, 0.6, "top");
+    expect(top).toMatchObject({ mainY: 768, fillerY: 0 });
+    expect(top.seam).toBeCloseTo(0.4);
   });
 });

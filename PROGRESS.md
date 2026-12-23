@@ -335,9 +335,56 @@ datos en `data/v2-int*`; nunca `data/` ni los puertos 8000/3000).
   Los proyectos anteriores no tienen heatmap guardado: lo tendrán al crear uno nuevo.
 - 539 pruebas unitarias del backend, 273 del frontend, lint y tipos.
 
+## Pantalla dividida con vídeo de relleno (2026-12-20)
+
+- `FillerSpec` (`kind` builtin / asset / project, `ref`, `ratio` 0.3–0.75 = parte de la altura para el clip,
+  `position` bottom / top, `offset`) en `Clip.filler` y en `GenerationSettings.filler` (los clips generados
+  empiezan el relleno 37 s más adelante cada uno para no repetir el mismo tramo).
+- `services/fillers.py`: tres bucles *satisfying* generados con OpenCV la primera vez (60 s, 1080×1080, 2–7 s de
+  cálculo, caché en `data/fillers/`): `balls`, `growing_ball` y `escape` (anillo giratorio con un hueco y
+  contador). También vídeos subidos (assets) y el vídeo importado de otro proyecto.
+- Render: el reencuadre, el zoom y las transiciones se aplican al panel del clip; el relleno entra con
+  `-stream_loop -1`, se escala y recorta al panel y se apila con `vstack` antes de los subtítulos, que se colocan
+  en la costura. Misma ruta para vista previa y exportación.
+- API: `GET /api/fillers`, `GET /api/media/fillers/{kind}/{ref}`; `PATCH /api/clips/{id}` con `filler` (null lo
+  quita, 404 si el vídeo no existe).
+- Editor: sección **Split screen** en Framing (selector, subir vídeo, altura del clip, arriba/abajo, inicio) y vista
+  previa en directo con el relleno sincronizado con el reloj del editor. También en los ajustes de generación.
+- Prueba real (puerto 8953, datos aislados, Tears of Steel): vista previa 540×960 con `escape` abajo al 55 % y
+  exportación 1080×1920 con `balls` arriba; subtítulos en la costura.
+- 552 pruebas unitarias del backend, 275 del frontend, lint y tipos.
+
+## Motion graphics con HyperFrames, reproducción única y encuadre de conversaciones (2026-12-23)
+
+- `MotionSpec` en `Clip.motion` (estilo pop / clean / neon, color de acento, palabras clave con emoji en tiempo de
+  salida, barra de progreso, llamada a la acción final). `GenerationSettings.auto_motion` (activado por defecto).
+- `services/motion.py`: una petición al LLM por cada 12 clips elige las palabras por índice del transcript (el tiempo
+  sale de Whisper, no del modelo); sin LLM usa el énfasis medido (números, palabras fuertes, exclamaciones). Nunca
+  tapa el hook ni la CTA, sin solapes y con separación mínima.
+- Render: `motion/` (paquete Node con `hyperframes` 0.10.64 y GSAP) convierte `motion/template/index.html` en un
+  `.mov` ProRes 4444 con alfa; FFmpeg lo superpone después de los subtítulos y antes de la marca de agua. El
+  nombre del archivo es un hash del contenido (la caché y el estado «preview desactualizada» no necesitan más).
+  Telemetría de HyperFrames siempre desactivada. `scripts/lib/motion.sh` instala `motion/` si falta.
+- Tiempos (M5): clip de 40 s → 6,8 s en vista previa (540×960) y 12 s en exportación (1080×1920).
+- API: `POST /api/clips/{id}/suggest-motion`, `PATCH` con `motion`, plantilla del editor en
+  `GET /api/media/motion/index.html`, `gsap.min.js` y fuentes. Capacidades: estado `motion`.
+- Editor: pestaña **Viral** (activar, generar con IA, estilo, acento, palabras clave, barra, CTA) y vista previa en
+  directo con la MISMA plantilla en un iframe transparente controlado por `postMessage`.
+- Prueba real (puerto 8953, datos aislados, Tears of Steel, OpenAI): 4 palabras clave con emoji y CTA, vista previa
+  8 s y exportación 1080×1920 de 34 s en 14 s.
+- Solo un vídeo suena a la vez: las tarjetas de clip, el vídeo fuente y el selector de fragmentos llevan
+  `data-solo-playback`; al reproducir uno se pausan los demás y también el reproductor del editor (y al revés).
+- Smart crop: si dos o más caras principales caben en el recorte la mayor parte del clip (entrevistas), se
+  encuadra al grupo en vez de a la cara más grande (`source` = `faces+group`). En el clip «novios» de la
+  entrevista se pasa de 24 a 8 keyframes y la invitada deja de quedar fuera. Se aplica a los clips nuevos o al volver
+  a elegir Smart en Framing.
+- 576 pruebas unitarias del backend, 281 del frontend, lint y tipos.
+
 ## Pendiente
-- Formato «pantalla dividida»: clip arriba y un segundo vídeo de relleno abajo (gameplay tipo GTA o vídeos
-  *satisfying*), pedido por el usuario el 2026-12-20.
+- Smart crop con hablante activo: cuando los interlocutores no caben juntos (tres personas separadas) sigue
+  encuadrando la cara más grande. Plan: diarización de voces + asignar cada voz a una cara.
+- Motion graphics y reproducción única: falta revisar en el navegador (verificado por tipos, lint, API y render real).
+- Pantalla dividida: falta revisar la interfaz del editor en el navegador (verificada por tipos, lint y la API).
 - Repetir la prueba real con OpenAI cuando la cuenta tenga crédito.
 - El análisis LLM es la etapa más larga en vídeos largos (10 ventanas × ~50 s en 36 min); posible mejora:
   ventanas más grandes con contexto mayor o menos tokens de salida por momento.

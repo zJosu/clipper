@@ -178,6 +178,8 @@ async def update_clip(clip_id: str, body: ClipUpdate, session: SessionDep, jobs:
         raise AppError(ErrorCode.VALIDATION, "Clips are marked as exported by the export job")
     if "template_id" in data and body.template_id is not None:
         svc_templates.get_template_row(session, body.template_id)  # 404 when it does not exist
+    if "filler" in data and body.filler is not None:
+        svc("fillers").validate(body.filler, session)  # 404 when the filler video does not exist
 
     for field in ("title", "description", "category", "subtitles_enabled", "volume", "reviewed",
                   "creator_notes", "attribution_text", "hashtags"):
@@ -193,6 +195,10 @@ async def update_clip(clip_id: str, body: ClipUpdate, session: SessionDep, jobs:
         clip.publish = body.publish.model_dump(mode="json")
     if "template_id" in data:
         clip.template_id = body.template_id
+    if "filler" in data:  # explicit null removes the split screen
+        clip.filler = body.filler.model_dump(mode="json") if body.filler is not None else None
+    if "motion" in data:  # explicit null removes the motion graphics layer
+        clip.motion = body.motion.model_dump(mode="json") if body.motion is not None else None
     style_changed = False
     if body.subtitle_style is not None:
         new_style = body.subtitle_style.model_dump(mode="json")

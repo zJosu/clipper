@@ -24,9 +24,18 @@ from app.core.paths import atomic_write_text, disk_free_bytes, slugify
 from app.core.proc import CancelToken, ProgressFn, noop_progress
 from app.logging_setup import ctx
 from app.schemas.analysis import AudioSignals, ClipScores
-from app.schemas.composition import Bumper, ClipSegment, SourceRangeMap, TextOverlay, Watermark, ZoomEvent
+from app.schemas.composition import (
+    Bumper,
+    ClipSegment,
+    MotionSpec,
+    SourceRangeMap,
+    TextOverlay,
+    Watermark,
+    ZoomEvent,
+)
 from app.schemas.editing import ExportSettings, ReframePlan, RenderSpec, SubtitleStyle, SubtitleTrack
 from app.schemas.media import MediaInfo
+from app.services import motion as motion_service
 from app.services import rendering, subtitles, timeline
 
 log = logging.getLogger(__name__)
@@ -72,6 +81,8 @@ class ExportInput:
     outro: Bumper | None = None
     asset_paths: dict[str, Path] = field(default_factory=dict)  # asset id → file (watermark / bumpers)
     source_ranges: list[SourceRangeMap] = field(default_factory=list)  # work → original time map (metadata only)
+    filler_fields: dict[str, Any] = field(default_factory=dict)  # RenderSpec split-screen fields (filler_path…)
+    motion: MotionSpec | None = None  # motion graphics layer (HyperFrames overlay rendered for this export)
 
 
 @dataclass
@@ -240,6 +251,7 @@ def export_clip(inp: ExportInput, token: CancelToken | None = None,
         video_bitrate_mbps=s.video_bitrate_mbps,
         **rendering.brand_fields(inp.watermark, inp.intro, inp.outro,
                                  {k: str(v) for k, v in inp.asset_paths.items()}),
+        **inp.filler_fields,
     )
     plan = rendering.plan_render(spec)
 
@@ -255,6 +267,16 @@ def export_clip(inp: ExportInput, token: CancelToken | None = None,
             ass_path = out_dir / f"{base}.ass"
             atomic_write_text(ass_path, subtitles.to_ass(side, inp.subtitle_style, out_w, out_h))
             files.append(ass_path)
+    motion_tmp: Path | None = None
+    render_from = 0.0
+    if inp.motion is not None and inp.motion.visible:
+        motion_tmp = out_dir / f".{base}.motion.mov"
+        motion_tmp.unlink(missing_ok=True)
+        clip_len = sum(seg.end - seg.start for seg in segments) if segments else end - start
+        motion_service.render_overlay(motion_tmp, inp.motion, clip_len, out_w, out_h, fps, token,
+                                    lambda f, m: progress(min(0.3, f * 0.3), m or "Rendering motion graphics"))
+        spec = spec.model_copy(update={"motion_path": str(motion_tmp)})
+        render_from = 0.3
     if burn_ass is not None:
         atomic_write_text(burn_ass, subtitles.to_ass(track if burn else None, inp.subtitle_style, overlays,
                                                      out_w, out_h))
@@ -262,10 +284,13 @@ def export_clip(inp: ExportInput, token: CancelToken | None = None,
 
     t0 = time.monotonic()
     try:
-        rendering.render(spec, token, lambda f, m: progress(min(0.97, f * 0.97), m or "Rendering"))
+        rendering.render(spec, token, lambda f, m: progress(min(0.97, render_from + f * (0.97 - render_from)),
+                                                           m or "Rendering"))
     finally:
         if burn_ass is not None:
             burn_ass.unlink(missing_ok=True)
+        if motion_tmp is not None:
+            motion_tmp.unlink(missing_ok=True)
     render_s = time.monotonic() - t0
     info = rendering.probe_output(video_path, token)
     files.insert(0, video_path)

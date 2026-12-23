@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=lib/env.sh
 source "$ROOT/scripts/lib/env.sh"   # PORT, WEB_PORT, API_URL, CLIPPER_CORS_ORIGINS
+# shellcheck source=lib/motion.sh
+source "$ROOT/scripts/lib/motion.sh"  # HyperFrames telemetry off; installs motion/ when missing
+ensure_motion
 
 curl -fs http://127.0.0.1:11434/api/version >/dev/null 2>&1 || brew services start ollama >/dev/null 2>&1 || true
 

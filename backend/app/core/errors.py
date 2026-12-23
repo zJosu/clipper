@@ -26,6 +26,7 @@ class ErrorCode(StrEnum):
     LLM_UNAVAILABLE = "llm_unavailable"
     MODEL_NOT_INSTALLED = "model_not_installed"
     LLM_BAD_RESPONSE = "llm_bad_response"
+    MOTION_UNAVAILABLE = "motion_unavailable"
     INSUFFICIENT_DISK_SPACE = "insufficient_disk_space"
     CANCELLED = "cancelled"
     INTERRUPTED = "interrupted"
@@ -55,6 +56,7 @@ _HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.INSUFFICIENT_DISK_SPACE: 507,
     ErrorCode.LLM_UNAVAILABLE: 503,
     ErrorCode.MODEL_NOT_INSTALLED: 503,
+    ErrorCode.MOTION_UNAVAILABLE: 503,
     ErrorCode.FFMPEG_MISSING: 503,
 }
 

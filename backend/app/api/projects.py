@@ -359,6 +359,7 @@ async def create_manual_clip(project_id: str, body: ClipCreate, session: Session
         export_settings=ExportSettings(aspect_ratio=settings.aspect_ratio, resolution=settings.resolution,
                                        remove_silences=settings.remove_silences).model_dump(mode="json"),
         attribution_text=str((project.attribution or {}).get("text") or ""),
+        filler=settings.filler.model_dump(mode="json") if settings.filler else None,
     )
     set_clip_segments(clip, [ClipSegment(id="s1", start=body.start, end=body.end)])  # v2: one segment
     track = ensure_subtitle_track(clip, project, transcript=transcript)

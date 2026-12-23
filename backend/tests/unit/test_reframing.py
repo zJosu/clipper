@@ -234,6 +234,29 @@ def test_smart_plan_two_faces_far_apart_centers_between() -> None:
     assert plan.keyframes[0].x == pytest.approx(0.5, abs=0.02)
 
 
+def test_group_target() -> None:
+    crop_w = 0.316  # 9:16 crop of a 16:9 frame
+    interviewer, guest = (0.52, 0.2, 0.06, 0.12), (0.30, 0.22, 0.05, 0.10)
+    cx, _cy = rf.group_target([interviewer, guest], crop_w)
+    assert cx == pytest.approx((0.30 + 0.58) / 2)
+    background = (0.9, 0.3, 0.02, 0.04)  # small face far away: not part of the group
+    assert rf.group_target([interviewer, guest, background], crop_w) == pytest.approx((cx, _cy))
+    assert rf.group_target([interviewer], crop_w) is None
+    assert rf.group_target([interviewer, background], crop_w) is None
+    assert rf.group_target([(0.1, 0.3, 0.1, 0.2), (0.8, 0.3, 0.1, 0.2)], crop_w) is None  # does not fit
+
+
+def test_smart_plan_frames_a_conversation_that_fits() -> None:
+    # the interviewer's face is bigger (closer to the camera); the guest must stay in frame too
+    # (sometimes slightly wider than the crop: still framed as a group)
+    samples = [_sample(i / 5, 0.535, faces=[(0.50 + (0.03 if i % 3 == 0 else 0), 0.2, 0.07, 0.14),
+                                            (0.30, 0.22, 0.05, 0.10)]) for i in range(50)]
+    plan = rf.plan_reframe(ReframeMethod.SMART, 0, 10, _signals(samples), 1920, 1080, AspectRatio.VERTICAL)
+    assert plan.source == "faces+group"
+    assert plan.keyframes[0].x == pytest.approx(0.44, abs=0.02)
+    assert len(plan.keyframes) == 1  # no back-and-forth between the group and the biggest face
+
+
 def test_smart_without_samples_is_center() -> None:
     plan = rf.plan_reframe(ReframeMethod.SMART, 0, 10, None, 1920, 1080, AspectRatio.VERTICAL)
     assert [(k.t, k.x, k.y) for k in plan.keyframes] == [(0, 0.5, 0.5)]

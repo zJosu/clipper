@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from app.schemas.common import AspectRatio, Model, ReframeMethod, Resolution
-from app.schemas.composition import TimeRange
+from app.schemas.composition import FillerSpec, TimeRange
 from app.schemas.editing import SubtitleStyle
 
 
@@ -31,6 +31,8 @@ class GenerationSettings(Model):
     auto_hook: bool = True  # AI hook text overlay at the start of each clip (editable/removable)
     auto_zoom: bool = True  # AI punch-in zoom suggestions (editable/removable)
     template_id: str | None = None  # brand template applied to new clips
+    filler: FillerSpec | None = None  # split screen with a filler video for every new clip (None = full frame)
+    auto_motion: bool = True  # AI motion graphics (keywords + emojis, progress bar, end call to action)
 
     @model_validator(mode="after")
     def _check(self) -> GenerationSettings:

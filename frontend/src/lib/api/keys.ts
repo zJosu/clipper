@@ -15,6 +15,7 @@
  *   ['storyboard', request]        Storyboard (v2)
  *   ['templates']                  BrandTemplateRead[] (v2)   ['template', id] BrandTemplateRead
  *   ['assets']                     AssetRead[] (v2)
+ *   ['fillers', excludeProject]    FillerOption[] (split-screen filler videos)
  */
 import type { ClipSort, JobListParams, LibraryClipParams, ProjectListParams, StoryboardRequest } from "./types";
 
@@ -52,4 +53,6 @@ export const queryKeys = {
   templates: () => ["templates"] as const,
   template: (id: string) => ["template", id] as const,
   assets: () => ["assets"] as const,
+  fillersAll: () => ["fillers"] as const,
+  fillers: (excludeProject: string | null) => ["fillers", excludeProject] as const,
 } as const;

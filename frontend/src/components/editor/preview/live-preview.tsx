@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
-import type { SplitRegion } from "@/lib/api/types";
+import { mediaUrl } from "@/lib/api/client";
+import type { SplitRegion, SubtitleStyle } from "@/lib/api/types";
 import {
   aspectRatio,
   centerForTopLeft,
@@ -10,6 +11,7 @@ import {
   cropAt,
   cropToCss,
   fitBlurSigma,
+  fillerPanels,
   fitRect,
   moveRegion,
   outputSize,
@@ -22,6 +24,7 @@ import { zoomAt, zoomCssTransform } from "@/lib/zoom";
 import { useDraft, useEditor } from "../editor-context";
 import { usePlayerSelector } from "../player-controller";
 import { useEditorActions } from "../use-editor-actions";
+import { MotionLayer } from "./motion-layer";
 import { OverlayLayer } from "./overlay-layer";
 import { SafeZones } from "./safe-zones";
 import { SubtitleOverlay } from "./subtitle-overlay";
@@ -43,6 +46,9 @@ function applyVideoBox(el: HTMLVideoElement, box: Rect): void {
  * (the same numbers FFmpeg uses); the reframed frame is then zoomed with lib/zoom (§16.3), transitions are
  * approximated with CSS (§16.4) and subtitles + text overlays are drawn on top (never zoomed).
  * FIT = blurred cover background + contained video; SPLIT = top panel (video) + bottom panel (canvas mirror).
+ * Split-screen FILLER: everything above happens inside the clip panel; a muted looping <video> follows the clock in
+ * the other panel and the captions sit on the seam (the renderer stacks the filler before burning subtitles).
+ * The motion graphics layer (HyperFrames template in an iframe) goes over captions and texts, under the watermark.
  */
 export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number }) {
   const { controller, source, fonts, ui, store } = useEditor();
@@ -57,6 +63,14 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
   const H = source.height;
   const [aw, ah] = aspectRatio(draft.export_settings.aspect_ratio);
   const out = outputSize(draft.export_settings.aspect_ratio, draft.export_settings.resolution);
+  // split-screen filler: the clip owns one panel of the frame (frame px: panelY, panelH; output px: outMainH)
+  const filler = draft.filler;
+  const fp = filler ? fillerPanels(out.h, filler.ratio, filler.position) : null;
+  const panelH = fp ? (fp.mainH / out.h) * frameH : frameH;
+  const panelY = fp ? (fp.mainY / out.h) * frameH : 0;
+  const outMainH = fp ? fp.mainH : out.h;
+  // aspect of the crop window: the clip panel when a filler takes part of the frame
+  const [caw, cah] = fp ? [out.w, outMainH] : [aw, ah];
   const zoomLayer = useRef<HTMLDivElement>(null);
   const blackRef = useRef<HTMLDivElement>(null);
   const whiteRef = useRef<HTMLDivElement>(null);
@@ -75,20 +89,20 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
 
   const layout = useMemo(() => {
     if (plan.method === "split") {
-      const l = splitLayout(plan, W, H, out.w, out.h);
-      const topH = (l.topH / out.h) * frameH;
+      const l = splitLayout(plan, W, H, out.w, outMainH);
+      const topH = (l.topH / outMainH) * panelH;
       return {
         kind: "split" as const,
         viewport: { x: 0, y: 0, w: frameW, h: topH },
         crop: l.top,
-        bottom: { box: { x: 0, y: topH, w: frameW, h: frameH - topH }, crop: l.bottom },
+        bottom: { box: { x: 0, y: topH, w: frameW, h: panelH - topH }, crop: l.bottom },
       };
     }
     if (plan.method === "fit") {
-      return { kind: "fit" as const, viewport: fitRect(W, H, frameW, frameH), crop: FULL(W, H), bottom: null };
+      return { kind: "fit" as const, viewport: fitRect(W, H, frameW, panelH), crop: FULL(W, H), bottom: null };
     }
-    return { kind: "crop" as const, viewport: { x: 0, y: 0, w: frameW, h: frameH }, crop: null, bottom: null };
-  }, [plan, W, H, out.w, out.h, frameW, frameH]);
+    return { kind: "crop" as const, viewport: { x: 0, y: 0, w: frameW, h: panelH }, crop: null, bottom: null };
+  }, [plan, W, H, out.w, outMainH, frameW, panelH]);
 
   const cuts = useMemo(() => transitionCuts(draft.segments), [draft.segments]);
   const punches = useMemo(() => punchesOf(cuts), [cuts]);
@@ -102,7 +116,7 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
     return controller.onFrame((time) => {
       const box = layout.crop
         ? cropToCss(layout.crop, W, H, vp.w, vp.h)
-        : cropToCss(cropAt(plan, W, H, aw, ah, time), W, H, vp.w, vp.h);
+        : cropToCss(cropAt(plan, W, H, caw, cah, time), W, H, vp.w, vp.h);
       decks.forEach((d, i) => {
         if (!d) return;
         applyVideoBox(d, box);
@@ -112,7 +126,7 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
       const z = zoomAt(zooms, time, punches);
       const layer = zoomLayer.current;
       if (layer) {
-        layer.style.transform = zoomCssTransform(frameW, frameH, z);
+        layer.style.transform = zoomCssTransform(frameW, panelH, z);
         const filters: string[] = [];
         if (fx.blur > 0) filters.push(`blur(${(BLUR_MAX_PX * kOut * fx.blur * frameW) / out.w}px)`);
         if (fx.glitch > 0) filters.push(`url(#${glitchId})`);
@@ -128,7 +142,25 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
       if (whiteRef.current) whiteRef.current.style.opacity = String(fx.white);
       controller.setTransitionGain(fx.gain);
     });
-  }, [deck0, deck1, layout, controller, plan, W, H, aw, ah, cuts, punches, zooms, frameW, frameH, out.w, glitchId]);
+  }, [deck0, deck1, layout, controller, plan, W, H, caw, cah, cuts, punches, zooms, frameW, panelH, out.w, glitchId]);
+
+  // ---------------------------------------------------------------- split-screen filler (follows the clock, loops)
+  const [fillerEl, setFillerEl] = useState<HTMLVideoElement | null>(null);
+  const fillerOffset = filler?.offset ?? 0;
+  useEffect(() => {
+    if (!fillerEl) return;
+    // re-attached when "starts at" changes: attaching syncs the follower at once, also while paused
+    return controller.addFollower({ el: fillerEl, offset: () => -fillerOffset, wrap: true });
+  }, [fillerEl, controller, fillerOffset]);
+  const fillerSrc = filler ? mediaUrl(`/api/media/fillers/${filler.kind}/${encodeURIComponent(filler.ref)}`) : null;
+  const seam = fp?.seam ?? null;
+  const subtitleStyle = useMemo<SubtitleStyle>(
+    () =>
+      seam === null
+        ? draft.subtitle_style
+        : { ...draft.subtitle_style, position_y: Math.round(Math.min(Math.max(seam, 0.05), 0.95) * 1e4) / 1e4 },
+    [draft.subtitle_style, seam],
+  );
 
   // ---------------------------------------------------------------- drag to reframe (manual / split regions)
   const drag = useRef<{
@@ -143,7 +175,8 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || layout.kind === "fit") return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const py = e.clientY - rect.top;
+    const py = e.clientY - rect.top - panelY;
+    if (py < 0 || py > panelH) return; // the filler panel is not draggable
     controller.pause();
     ui.setSelection(null);
     let kind: "crop" | "top" | "bottom" = "crop";
@@ -155,7 +188,7 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
       region = (kind === "top" ? plan.split_top : plan.split_bottom) ?? null;
       if (!region) return;
     } else {
-      crop = cropAt(plan, W, H, aw, ah, controller.time);
+      crop = cropAt(plan, W, H, caw, cah, controller.time);
     }
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { kind, x: e.clientX, y: e.clientY, crop, region, release: store.suspend() };
@@ -185,7 +218,7 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
 
   const sigma = fitBlurSigma(plan.background_blur, frameW);
   const fitEqId = `fit-eq-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const cover = coverRect(W, H, frameW, frameH);
+  const cover = coverRect(W, H, frameW, panelH);
   const canDrag = layout.kind !== "fit";
   const deckClass = "absolute top-0 left-0 max-w-none origin-top-left object-fill";
 
@@ -205,73 +238,98 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
     >
       <GlitchFilter id={glitchId} rRef={glitchR} bRef={glitchB} />
       {layout.kind === "fit" ? <FitEqFilter id={fitEqId} /> : null}
-      {/* reframed frame, zoomed as a whole (§16.3) */}
-      <div ref={zoomLayer} className="absolute inset-0 origin-top-left" data-zoom-layer="">
-        {layout.kind === "fit" ? (
-          <VideoMirror
-            video={video}
-            crop={FULL(W, H)}
-            width={cover.w}
-            height={cover.h}
-            resolution={0.25}
-            className="absolute"
-            style={{
-              left: cover.x,
-              top: cover.y,
-              filter: `${sigma > 0 ? `blur(${sigma}px) ` : ""}url(#${fitEqId})`,
-              transform: sigma > 0 ? `scale(${1 + (4 * sigma) / Math.min(cover.w, cover.h)})` : undefined,
-            }}
-          />
-        ) : null}
-        <div
-          className="absolute overflow-hidden"
-          style={{ left: layout.viewport.x, top: layout.viewport.y, width: layout.viewport.w, height: layout.viewport.h }}
-        >
-          <video
-            ref={setDeck0}
-            src={source.url}
-            muted
-            playsInline
-            preload="auto"
-            disablePictureInPicture
-            className={deckClass}
-            aria-label="Live vertical preview"
-            data-deck="0"
-          />
-          <video
-            ref={setDeck1}
-            src={source.url}
-            muted
-            playsInline
-            preload="auto"
-            disablePictureInPicture
-            className={deckClass}
-            aria-hidden
-            data-deck="1"
-            style={{ visibility: "hidden" }}
-          />
+      {/* clip panel (the whole frame without a filler): reframed frame zoomed as a whole (§16.3) + transitions */}
+      <div className="absolute inset-x-0 overflow-hidden" style={{ top: panelY, height: panelH }} data-clip-panel="">
+        <div ref={zoomLayer} className="absolute inset-0 origin-top-left" data-zoom-layer="">
+          {layout.kind === "fit" ? (
+            <VideoMirror
+              video={video}
+              crop={FULL(W, H)}
+              width={cover.w}
+              height={cover.h}
+              resolution={0.25}
+              className="absolute"
+              style={{
+                left: cover.x,
+                top: cover.y,
+                filter: `${sigma > 0 ? `blur(${sigma}px) ` : ""}url(#${fitEqId})`,
+                transform: sigma > 0 ? `scale(${1 + (4 * sigma) / Math.min(cover.w, cover.h)})` : undefined,
+              }}
+            />
+          ) : null}
+          <div
+            className="absolute overflow-hidden"
+            style={{ left: layout.viewport.x, top: layout.viewport.y, width: layout.viewport.w, height: layout.viewport.h }}
+          >
+            <video
+              ref={setDeck0}
+              src={source.url}
+              muted
+              playsInline
+              preload="auto"
+              disablePictureInPicture
+              className={deckClass}
+              aria-label="Live vertical preview"
+              data-deck="0"
+            />
+            <video
+              ref={setDeck1}
+              src={source.url}
+              muted
+              playsInline
+              preload="auto"
+              disablePictureInPicture
+              className={deckClass}
+              aria-hidden
+              data-deck="1"
+              style={{ visibility: "hidden" }}
+            />
+          </div>
+          {layout.kind === "split" && layout.bottom ? (
+            <VideoMirror
+              video={video}
+              crop={layout.bottom.crop}
+              width={layout.bottom.box.w}
+              height={layout.bottom.box.h}
+              className="absolute left-0"
+              style={{ top: layout.bottom.box.y }}
+            />
+          ) : null}
+          {layout.kind === "split" ? (
+            <div className="pointer-events-none absolute inset-x-0 h-px bg-white/25" style={{ top: layout.viewport.h }} />
+          ) : null}
         </div>
-        {layout.kind === "split" && layout.bottom ? (
-          <VideoMirror
-            video={video}
-            crop={layout.bottom.crop}
-            width={layout.bottom.box.w}
-            height={layout.bottom.box.h}
-            className="absolute left-0"
-            style={{ top: layout.bottom.box.y }}
-          />
-        ) : null}
-        {layout.kind === "split" ? (
-          <div className="pointer-events-none absolute inset-x-0 h-px bg-white/25" style={{ top: layout.viewport.h }} />
-        ) : null}
+        {/* transitions */}
+        <div ref={blackRef} className="pointer-events-none absolute inset-0 bg-black opacity-0" aria-hidden />
+        <div ref={whiteRef} className="pointer-events-none absolute inset-0 bg-white opacity-0" aria-hidden />
       </div>
-      {/* transitions */}
-      <div ref={blackRef} className="pointer-events-none absolute inset-0 bg-black opacity-0" aria-hidden />
-      <div ref={whiteRef} className="pointer-events-none absolute inset-0 bg-white opacity-0" aria-hidden />
+      {fp && fillerSrc ? (
+        <>
+          <video
+            key={fillerSrc}
+            ref={setFillerEl}
+            src={fillerSrc}
+            muted
+            loop
+            playsInline
+            preload="auto"
+            disablePictureInPicture
+            aria-label="Split-screen filler video"
+            data-filler=""
+            className="pointer-events-none absolute inset-x-0 w-full bg-black object-cover"
+            style={{ top: (fp.fillerY / out.h) * frameH, height: frameH - panelH }}
+          />
+          <div
+            className="pointer-events-none absolute inset-x-0 h-px bg-white/25"
+            style={{ top: fp.mainY === 0 ? panelH : panelY }}
+            aria-hidden
+          />
+        </>
+      ) : null}
       {draft.subtitles_enabled ? (
         <SubtitleOverlay
           controller={controller}
-          style={draft.subtitle_style}
+          style={subtitleStyle}
           track={draft.subtitle_track}
           clipStart={0}
           outW={out.w}
@@ -282,6 +340,7 @@ export function LivePreview({ frameW, frameH }: { frameW: number; frameH: number
         />
       ) : null}
       <OverlayLayer frameW={frameW} frameH={frameH} outW={out.w} outH={out.h} />
+      <MotionLayer frameW={frameW} outW={out.w} outH={out.h} />
       <WatermarkLayer frameW={frameW} frameH={frameH} />
       {ui.showSafeZones ? <SafeZones /> : null}
     </div>

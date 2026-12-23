@@ -33,6 +33,10 @@ MEDIAN_WINDOW_S = 1.0  # temporal (weighted) median filter width
 MIN_KEYFRAME_GAP_S = 0.5
 MAX_KEYFRAMES = 60
 RDP_EPSILON = 0.004  # normalized position tolerance of the keyframe simplification
+GROUP_MIN_REL_H = 0.55  # a face this tall relative to the tallest one belongs to the conversation
+GROUP_FIT = 0.95  # the group fits when its faces span at most this share of the crop width
+GROUP_MIN_SHARE = 0.6  # conversation mode: the group fits in at least this share of the samples showing it
+GROUP_MAX_OVERFLOW = 1.15  # ...and is framed as a group up to this span (faces may touch the edges briefly)
 HIGH_SPREAD = 0.6  # saliency_spread above this = interest spread over the frame
 
 
@@ -320,6 +324,29 @@ def _face_center(box: tuple[float, float, float, float]) -> tuple[float, float]:
     return x + w / 2, y + h / 2
 
 
+def group_extent(boxes: Sequence[tuple[float, float, float, float]]) -> tuple[float, float, float] | None:
+    """(left, right, center y) of the prominent faces (interviews, podcasts, two-shots); ``None`` with fewer than
+    two. Prominent = at least ``GROUP_MIN_REL_H`` of the tallest face, so people walking in the background do not
+    count."""
+    if len(boxes) < 2:
+        return None
+    tallest = max(b[3] for b in boxes)
+    group = [b for b in boxes if b[3] >= GROUP_MIN_REL_H * tallest]
+    if len(group) < 2:
+        return None
+    return (min(b[0] for b in group), max(b[0] + b[2] for b in group),
+            sum(_face_center(b)[1] for b in group) / len(group))
+
+
+def group_target(boxes: Sequence[tuple[float, float, float, float]], crop_w: float,
+                 fit: float = GROUP_FIT) -> tuple[float, float] | None:
+    """Center of the prominent faces when they all fit in a crop ``crop_w`` wide (normalized), else ``None``."""
+    ext = group_extent(boxes)
+    if ext is None or ext[1] - ext[0] > crop_w * fit:
+        return None
+    return (ext[0] + ext[1]) / 2, ext[2]
+
+
 def _plan_smart(samples: list[VisualSample], start: float, end: float, src_w: int, src_h: int,
                 aspect: AspectRatio) -> ReframePlan:
     if len(samples) < 2:
@@ -345,9 +372,17 @@ def _plan_smart(samples: list[VisualSample], start: float, end: float, src_w: in
     xs: list[float] = []
     ys: list[float] = []
     ws: list[float] = []
-    for s in samples:
+    # conversation: two or more prominent faces that fit in the crop most of the time → frame the group (not the
+    # biggest face, usually the interviewer closest to the camera), also on samples where it is slightly wider
+    extents = [group_extent(s.face_boxes) for s in samples]
+    multi = [e for e in extents if e is not None]
+    fitting = sum(1 for e in multi if e[1] - e[0] <= 2 * half_w * GROUP_FIT)
+    conversation = len(multi) >= 0.3 * n and fitting >= GROUP_MIN_SHARE * len(multi)
+    for s, ext in zip(samples, extents, strict=True):
         tx, ty = s.interest.x, s.interest.y
-        if two_shot and len(s.face_boxes) >= 2:
+        if conversation and ext is not None and ext[1] - ext[0] <= 2 * half_w * GROUP_MAX_OVERFLOW:
+            tx, ty = (ext[0] + ext[1]) / 2, ext[2]
+        elif two_shot and len(s.face_boxes) >= 2:
             big = sorted(s.face_boxes, key=lambda b: b[2] * b[3], reverse=True)[:2]
             (ax, ay), (bx, by) = _face_center(big[0]), _face_center(big[1])
             tx, ty = (ax + bx) / 2, (ay + by) / 2
@@ -376,6 +411,8 @@ def _plan_smart(samples: list[VisualSample], start: float, end: float, src_w: in
         source = "saliency"
     if two_shot:
         source = f"{source}+two_shot"
+    elif conversation:
+        source = f"{source}+group"
     log.info("smart reframe planned", extra=ctx(samples=n, keyframes=len(kfs), source=source, start=start, end=end))
     return ReframePlan(method=ReframeMethod.SMART, keyframes=kfs, source=source)
 

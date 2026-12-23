@@ -22,6 +22,8 @@ function makeClip(over: Partial<ClipRead> = {}): ClipRead {
     zooms: [],
     publish: null,
     template_id: null,
+    filler: null,
+    motion: null,
     title: "Title",
     description: "",
     rationale: "",

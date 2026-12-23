@@ -3,6 +3,7 @@
 import { ArrowUpDown, Crosshair, Diamond, Hand, Info, Plus, RotateCcw, Rows2, ScanFace, Shrink, Trash2 } from "lucide-react";
 import type { ComponentType } from "react";
 
+import { FillerPicker } from "@/components/fillers/filler-picker";
 import { Button } from "@/components/ui/button";
 import { REFRAME_METHOD_LABELS } from "@/lib/api/constants";
 import type { ReframeMethod } from "@/lib/api/types";
@@ -26,7 +27,7 @@ const METHODS: Array<{ id: ReframeMethod; icon: ComponentType<{ className?: stri
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 export function FramingTab() {
-  const { controller, ui } = useEditor();
+  const { controller, ui, store, project } = useEditor();
   const draft = useDraft();
   const actions = useEditorActions();
   const plan = draft.reframe;
@@ -241,6 +242,24 @@ export function FramingTab() {
           </dl>
         </Section>
       ) : null}
+
+      <Section
+        title="Split screen"
+        description="Stack a muted looping video with the clip, e.g. gameplay or a satisfying loop, to hold attention."
+      >
+        <FillerPicker
+          value={draft.filler}
+          onChange={(next) => store.update("filler", next, { coalesce: "filler" })}
+          excludeProject={project.id}
+          showOffset
+        />
+        {draft.filler ? (
+          <p className="flex gap-1.5 text-[11px] leading-relaxed text-muted-foreground">
+            <Info className="mt-px size-3 shrink-0" aria-hidden />
+            The reframing fills the clip panel and the captions sit on the seam between the two videos.
+          </p>
+        ) : null}
+      </Section>
     </div>
   );
 }

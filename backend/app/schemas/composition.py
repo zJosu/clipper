@@ -161,6 +161,73 @@ class TextOverlay(Model):
         return self
 
 
+# --------------------------------------------------------------------------- motion graphics (HyperFrames)
+MotionStyle = Literal["pop", "clean", "neon"]
+HEX_COLOR = r"^#[0-9A-Fa-f]{6}$"
+
+
+class MotionKeyword(Model):
+    """A key word that pops on screen while it is said (output time), with an optional emoji above it."""
+
+    id: str = Field(min_length=1, max_length=40)
+    t: float = Field(ge=0)  # output time when it appears
+    duration: float = Field(default=1.2, ge=0.4, le=4.0)
+    text: str = Field(min_length=1, max_length=28)
+    emoji: str | None = Field(default=None, max_length=16)
+    origin: Literal["ai", "user"] = "user"
+
+
+class MotionSpec(Model):
+    """Animated layer drawn over the clip (keywords with emojis, retention progress bar, end call to action).
+
+    Rendered by HyperFrames (``motion/template/index.html``) into a transparent video that FFmpeg overlays after
+    the captions; the editor plays the same template live. ``enabled=False`` keeps the content but renders nothing.
+    """
+
+    enabled: bool = True
+    style: MotionStyle = "pop"
+    accent: str = Field(default="#FFD60A", pattern=HEX_COLOR)
+    keywords: list[MotionKeyword] = Field(default_factory=list, max_length=24)
+    progress_bar: bool = True
+    cta: str | None = Field(default=None, max_length=48)  # e.g. "Follow for part 2", shown at the end
+    cta_duration: float = Field(default=2.5, ge=1.5, le=5.0)
+
+    @property
+    def visible(self) -> bool:
+        """Something to draw at all."""
+        return self.enabled and bool(self.keywords or self.progress_bar or (self.cta or "").strip())
+
+
+# --------------------------------------------------------------------------- split screen with a filler video
+FillerKind = Literal["builtin", "asset", "project"]
+
+
+class FillerSpec(Model):
+    """Split screen: the clip fills one panel and a muted, looping *filler* video the other (gameplay, satisfying
+    loops…), the popular "talk on top, gameplay below" format. The clip panel is reframed to its own aspect
+    (e.g. 9:8 for half of a 9:16 frame) and subtitles sit on the seam between both panels.
+
+    ``kind``/``ref``: a built-in generated loop (``builtin``/name), an uploaded video (``asset``/asset id) or the
+    imported media of another project (``project``/project id, e.g. a gameplay video).
+    """
+
+    kind: FillerKind
+    ref: str = Field(min_length=1, max_length=80)
+    ratio: float = Field(default=0.5, ge=0.3, le=0.75)  # share of the output height used by the clip itself
+    position: Literal["bottom", "top"] = "bottom"  # where the filler panel goes
+    offset: float = Field(default=0.0, ge=0)  # seconds into the filler where it starts (wraps around its length)
+
+
+class FillerOption(Model):
+    """A filler the user can pick (``GET /api/fillers``)."""
+
+    kind: FillerKind
+    ref: str
+    label: str
+    duration: float | None = None  # seconds (None until a built-in loop has been generated)
+    media_url: str  # muted looping preview in the editor
+
+
 # --------------------------------------------------------------------------- brand templates
 WatermarkPosition = Literal["top_left", "top_right", "bottom_left", "bottom_right", "center"]
 

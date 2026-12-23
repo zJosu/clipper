@@ -15,12 +15,14 @@
  *   Assets         useAssets(opts?)                                 → Query<AssetRead[]>
  *                  useUploadAsset()                                 → { state, start(file), cancel(), reset() }
  *                  useDeleteAsset(opts?)                            → Mutation<void, string /* id *\/>
+ *   Fillers        useFillers(excludeProject?, opts?)               → Query<FillerOption[]>
  *   Publish texts  useGenerateClipPublishTexts(opts?)               → Mutation<ClipRead, { id, body?: PublishTextsRequest }>
  *                  useGenerateProjectPublishTexts(opts?)            → Mutation<JobRead, { id, body?: PublishTextsRequest }>
  *                  useSaveClipPublishTexts(opts?)                   → Mutation<ClipRead, { id, publish: PublishTexts }>
  *   Source ranges  useProjectsSourceRanges(projectIds)              → Map<projectId, SourceRangeMap[]> (shares ['project', id])
  *   Suggestions    useSuggestHook(opts?)                            → Mutation<SuggestHookResponse, string /* clip id *\/>
  *                  useSuggestZooms(opts?)                           → Mutation<ZoomEvent[], string /* clip id *\/>
+ *                  useSuggestMotion(opts?)                          → Mutation<MotionSpec, string /* clip id *\/>
  *
  * Mutations accept `{ silent?: boolean }` like the v1 hooks (skip the global error toast).
  */
@@ -195,6 +197,18 @@ export function useApplyTemplate({ silent = false }: MutationOpts = {}) {
   });
 }
 
+// =========================================================================== fillers
+/** Split-screen filler videos: built-in loops, uploaded video assets and other projects' imported media. */
+export function useFillers(excludeProject: string | null = null, opts: QueryOpts = {}) {
+  return useQuery({
+    queryKey: queryKeys.fillers(excludeProject),
+    queryFn: ({ signal }) => apiV2.fillers.list(excludeProject, signal),
+    staleTime: opts.staleTime ?? 30_000,
+    enabled: opts.enabled,
+    refetchInterval: opts.refetchInterval,
+  });
+}
+
 // =========================================================================== assets
 export function useAssets(opts: QueryOpts = {}) {
   return useQuery({
@@ -240,6 +254,7 @@ export function useUploadAsset() {
         );
         qc.setQueryData<AssetRead[]>(queryKeys.assets(), (list) => (list ? [...list, result] : list));
         void qc.invalidateQueries({ queryKey: queryKeys.assets() });
+        void qc.invalidateQueries({ queryKey: queryKeys.fillersAll() });
         if (controllerRef.current === controller) setState({ status: "done", file, result });
         return result;
       } catch (err) {
@@ -276,6 +291,7 @@ export function useDeleteAsset({ silent = false }: MutationOpts = {}) {
     onSuccess: (_void, id) => {
       qc.setQueryData<AssetRead[]>(queryKeys.assets(), (list) => list?.filter((a) => a.id !== id));
       void qc.invalidateQueries({ queryKey: queryKeys.assets() });
+      void qc.invalidateQueries({ queryKey: queryKeys.fillersAll() });
     },
   });
 }
@@ -330,5 +346,13 @@ export function useSuggestZooms({ silent = false }: MutationOpts = {}) {
   return useMutation({
     meta: { silent },
     mutationFn: (clipId: string) => apiV2.clips.suggestZooms(clipId),
+  });
+}
+
+/** POST /api/clips/{id}/suggest-motion → MotionSpec (AI keywords + call to action; nothing is stored). */
+export function useSuggestMotion({ silent = false }: MutationOpts = {}) {
+  return useMutation({
+    meta: { silent },
+    mutationFn: (clipId: string) => apiV2.clips.suggestMotion(clipId),
   });
 }

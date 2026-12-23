@@ -54,6 +54,7 @@ from app.services.clips import (
     build_render_spec,
     clip_dir_path,
     effective_config,
+    ensure_motion_overlay,
     make_llm_client,
     needs_translation,
     proxy_name,
@@ -864,6 +865,9 @@ class SelectStage(Stage):
                 subtitle_track=track.model_dump(mode="json") if track else None,
                 export_settings=export_settings.model_dump(mode="json"),
                 attribution_text=attribution_text,
+                # split screen: each clip shows a different stretch of the filler (wrapped at render time)
+                filler=settings.filler.model_copy(update={"offset": round(37.0 * i, 1)}).model_dump(mode="json")
+                if settings.filler else None,
             )
             set_clip_segments(clip, segments)
             total = segments_duration(segments)
@@ -897,6 +901,8 @@ class SelectStage(Stage):
             new_clips.append(clip)
             ctx.progress(0.1 + 0.85 * (i + 1) / n, f"Prepared clip {i + 1}/{len(proposals)}")
         ctx.token.raise_if_cancelled()
+        if settings.auto_motion and new_clips:
+            await self._motions(ctx, new_clips, words)
         # Swap the proposals in one transaction only once the new set is complete: cancelling (or failing)
         # while clips are being prepared/translated keeps the previous proposals untouched.
         created = [c.id for c in new_clips]
@@ -955,6 +961,36 @@ class SelectStage(Stage):
             _reraise_if_cancel(exc, ctx.token)
             _warn(ctx, f"Hook texts written from the clip titles (LLM failed: {exc})")
             return await autoedit.generate_hooks(items, language, None, None)
+
+    async def _motions(self, ctx: PipelineContext, clips: list[Clip], words: list[Any]) -> None:
+        """Motion graphics layer of every new clip (keywords + emojis, progress bar, call to action) with ONE LLM
+        request per 12 clips; without the LLM (or when it fails) keywords come from the measured emphasis."""
+        from app.services import motion as motion_svc
+        from app.services.clips import clip_overlays, clip_segments
+
+        items = []
+        for clip in clips:
+            hook_end = max((o.end for o in clip_overlays(clip) if o.kind == "hook"), default=None)
+            items.append(motion_svc.motion_input(clip.id, clip.title, clip_segments(clip), words,
+                                                 hook_end=hook_end, category=clip.category))
+        language = ctx.settings.subtitle_language or (ctx.transcript.language if ctx.transcript else None)
+        result: dict[str, Any]
+        if ctx.options.get("skip_llm") or not words:
+            result = await motion_svc.generate_motion(items, language, None, None)
+        else:
+            ctx.progress(0.96, "Designing motion graphics")
+            try:
+                async with ml_lock():
+                    result = await motion_svc.generate_motion(items, language, llm_client(), config().llm_model,
+                                                              ctx.token)
+            except Exception as exc:
+                _reraise_if_cancel(exc, ctx.token)
+                _warn(ctx, f"Motion graphics placed from the audio emphasis (LLM failed: {exc})")
+                result = await motion_svc.generate_motion(items, language, None, None)
+        for clip in clips:
+            spec = result.get(clip.id)
+            if spec is not None and spec.visible:
+                clip.motion = spec.model_dump(mode="json")
 
     @staticmethod
     def _commit_clips(project_id: str, clips: list[Clip], *, replace_existing: bool) -> None:
@@ -1031,7 +1067,13 @@ async def render_clip_preview(clip_id: str, token: CancelToken, progress: Progre
             return clip
         clip_dir(project.id, clip.id)
         try:
-            out = Path(await asyncio.to_thread(rendering.render, spec, token, sub_progress(progress, 0.0, 0.95)))
+            render_from = 0.0
+            if spec.motion_path and not Path(spec.motion_path).is_file():
+                # motion graphics layer first (HyperFrames, transparent), then the FFmpeg render overlays it
+                await asyncio.to_thread(ensure_motion_overlay, clip, spec, token, sub_progress(progress, 0.0, 0.45))
+                render_from = 0.45
+            out = Path(await asyncio.to_thread(rendering.render, spec, token,
+                                               sub_progress(progress, render_from, 0.95)))
             thumb = clip_dir(project.id, clip.id) / "thumb.jpg"
             t = min(1.0, max(0.0, (clip.end - clip.start) / 2))
             thumb = Path(await asyncio.to_thread(rendering.make_thumbnail, out, thumb, t))

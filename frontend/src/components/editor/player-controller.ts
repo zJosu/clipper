@@ -14,6 +14,7 @@
  */
 import { useSyncExternalStore } from "react";
 
+import { pauseSoloPlayers } from "@/lib/solo-playback";
 import { segmentIndexAt, segmentOffsets, totalDuration, type SegmentSpan } from "@/lib/timeline";
 
 export interface Follower {
@@ -23,6 +24,8 @@ export interface Follower {
   offset?: () => number;
   /** playable follower range [lo, hi]; outside it the follower pauses on the nearest edge */
   bounds?: () => [number, number];
+  /** looping follower (split-screen filler): the target time wraps around the follower's own duration */
+  wrap?: boolean;
   /**
    * The follower carries the audio to hear (the rendered preview, with the real output audio): while attached the
    * decks are silenced and this follower plays unmuted.
@@ -206,6 +209,7 @@ export class PlayerController {
   // ------------------------------------------------------------------ transport
   play(): void {
     if (this.duration <= 0) return;
+    pauseSoloPlayers(); // one player at a time (clip cards, source video, fragment picker)
     this.stopReverse();
     if (this.time >= this.duration - 0.02) this.locate(0, true);
     this.playing = true;
@@ -465,7 +469,10 @@ export class PlayerController {
   private syncFollower(f: Follower): void {
     const el = f.el;
     if (el.readyState < 1) return;
-    const target = f.timebase === "source" ? this.sourceTime() : this.time - (f.offset?.() ?? 0);
+    let target = f.timebase === "source" ? this.sourceTime() : this.time - (f.offset?.() ?? 0);
+    if (f.wrap && Number.isFinite(el.duration) && el.duration > 1) {
+      target = ((target % el.duration) + el.duration) % el.duration;
+    }
     const [lo, hi] = f.bounds?.() ?? [0, Number.POSITIVE_INFINITY];
     const max = Number.isFinite(el.duration) ? Math.min(hi, el.duration) : hi;
     const clamped = Math.min(Math.max(target, lo), max);

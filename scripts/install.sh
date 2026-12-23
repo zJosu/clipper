@@ -36,6 +36,11 @@ step "Frontend"
 cd "$ROOT/frontend"
 npm install --no-fund --no-audit
 
+step "Motion graphics (HyperFrames, telemetry off)"
+# shellcheck source=lib/motion.sh
+source "$ROOT/scripts/lib/motion.sh"
+ensure_motion
+
 [[ -f "$ROOT/.env" ]] || cp "$ROOT/.env.example" "$ROOT/.env"
 [[ -f "$ROOT/frontend/.env.local" ]] || echo "NEXT_PUBLIC_API_URL=http://127.0.0.1:8000" > "$ROOT/frontend/.env.local"
 

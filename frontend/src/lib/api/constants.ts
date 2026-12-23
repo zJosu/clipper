@@ -156,6 +156,8 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   auto_hook: true,
   auto_zoom: true,
   template_id: null,
+  filler: null,
+  auto_motion: true,
 };
 
 /** Mirrors ExportSettings() defaults in backend/app/schemas/editing.py. */
