@@ -16,6 +16,7 @@ dependencies = [
     "opencv-python-headless>=4.10",
     "scenedetect>=0.6.4",
     "mlx-whisper>=0.4.2",
+    "sherpa-onnx>=1.12",
 ]
 
 [dependency-groups]

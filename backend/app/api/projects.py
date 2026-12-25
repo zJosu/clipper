@@ -50,6 +50,7 @@ from app.services.clips import (
     project_read_from_db,
     project_settings,
     project_source_ranges,
+    project_speakers,
     project_to_summary,
     publish_clip,
     publish_clips_changed,
@@ -335,9 +336,12 @@ async def create_manual_clip(project_id: str, body: ClipCreate, session: Session
     info = project_media_info(project)
     validate_clip_range(body.start, body.end, info.duration)
     settings = project_settings(project)
+    visual = load_visual(project)
+    speakers_for = project_speakers(project, settings.reframe_method, settings.aspect_ratio, visual)
+    speakers = await asyncio.to_thread(speakers_for, body.start, body.end) if speakers_for else None
     plan = await asyncio.to_thread(
-        svc("reframing").plan_reframe, settings.reframe_method, body.start, body.end, load_visual(project),
-        info.width, info.height, settings.aspect_ratio,
+        svc("reframing").plan_reframe, settings.reframe_method, body.start, body.end, visual,
+        info.width, info.height, settings.aspect_ratio, speakers=speakers,
     )
     transcript = load_transcript(project, effective_config(session).whisper_model)
     excerpt = ""

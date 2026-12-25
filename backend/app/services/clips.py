@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +47,7 @@ from app.schemas.analysis import (
     AudioSignals,
     ClipScores,
     SceneList,
+    SpeakerTrack,
     Transcript,
     VisionCaptions,
     VisualSignals,
@@ -59,7 +61,16 @@ from app.schemas.api import (
     ProjectSummary,
     StageState,
 )
-from app.schemas.common import ClipOrigin, ClipStatus, JobKind, JobStatus, ProjectStatus, SourceType
+from app.schemas.common import (
+    AspectRatio,
+    ClipOrigin,
+    ClipStatus,
+    JobKind,
+    JobStatus,
+    ProjectStatus,
+    ReframeMethod,
+    SourceType,
+)
 from app.schemas.composition import (
     ClipSegment,
     FillerSpec,
@@ -477,6 +488,36 @@ def load_scenes(project: Project) -> SceneList | None:
 def load_visual(project: Project) -> VisualSignals | None:
     cache = project_cache(project)
     return cache.load("visual", VisualSignals, visual_params()) if cache else None
+
+
+SpeakersFor = Callable[[float, float], SpeakerTrack | None]
+
+
+def speakers_provider(method: ReframeMethod | str, media_path: Path | str | None, cache: ArtifactCache | None,
+                      visual: VisualSignals | None, info: MediaInfo, aspect: AspectRatio,
+                      token: CancelToken | None = None) -> SpeakersFor | None:
+    """Active-speaker analysis for Smart Crop, per source range (``None`` when it cannot apply). The costly
+    analysis only runs for ranges where several people talk and do not fit in the frame together."""
+    if ReframeMethod(method) != ReframeMethod.SMART or not media_path or cache is None:
+        return None
+    wav = cache.path(AUDIO_WAV_NAME)
+
+    def get(start: float, end: float) -> SpeakerTrack | None:
+        if not svc("reframing").wants_speakers(visual, start, end, info.width, info.height, aspect):
+            return None
+        track: SpeakerTrack | None = svc("speakers").speaker_track(Path(media_path), wav, start, end, cache=cache,
+                                                                    token=token)
+        return track
+
+    return get
+
+
+def project_speakers(project: Project, method: ReframeMethod | str, aspect: AspectRatio,
+                     visual: VisualSignals | None, token: CancelToken | None = None) -> SpeakersFor | None:
+    if not project.media_path or not project.media_info:
+        return None
+    return speakers_provider(method, project.media_path, project_cache(project), visual,
+                             MediaInfo.model_validate(project.media_info), aspect, token)
 
 
 def load_waveform(project: Project) -> Waveform | None:

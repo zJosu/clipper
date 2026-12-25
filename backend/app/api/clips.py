@@ -46,6 +46,7 @@ from app.services.clips import (
     needs_translation,
     project_media_info,
     project_settings,
+    project_speakers,
     publish_clip,
     publish_clips_changed,
     set_clip_segments,
@@ -136,11 +137,30 @@ def _replan(method: ReframeMethod, segments: list[ClipSegment], project: Project
     info = project_media_info(project)
     aspect = (ExportSettings.model_validate(clip.export_settings).aspect_ratio if clip.export_settings
               else project_settings(project).aspect_ratio)
+    visual = load_visual(project)
+    # Smart Crop of a conversation: cut to whoever speaks (cached analysis; computed once per range)
+    speakers_for = project_speakers(project, method, aspect, visual)
     if len(segments) == 1:
-        plan: ReframePlan = svc("reframing").plan_reframe(method, segments[0].start, segments[0].end,
-                                                          load_visual(project), info.width, info.height, aspect)
+        seg = segments[0]
+        plan: ReframePlan = svc("reframing").plan_reframe(
+            method, seg.start, seg.end, visual, info.width, info.height, aspect,
+            speakers=speakers_for(seg.start, seg.end) if speakers_for else None)
         return plan.model_copy(update={"zoom": zoom})
-    return svc_templates.replan_reframe(method, segments, load_visual(project), info, aspect, zoom)
+    return svc_templates.replan_reframe(method, segments, visual, info, aspect, zoom, speakers_for)
+
+
+@router.post("/clips/{clip_id}/smart-reframe", response_model=ReframePlan, responses=errors(404, 409))
+async def smart_reframe(clip_id: str, session: SessionDep) -> ReframePlan:
+    """A fresh Smart Crop plan for the clip's current segments (keyframes in output time, zoom kept): faces,
+    conversations framed as a group and, when the people talking do not fit together, cuts to whoever speaks
+    (voices matched to faces; the first time it analyses the clip for a few seconds). Nothing is saved."""
+    clip = get_clip(session, clip_id)
+    project = get_project(session, clip.project_id)
+    current = ReframePlan.model_validate(clip.reframe or {})
+    segments = clip_segments(clip)
+    session.close()
+    plan: ReframePlan = await asyncio.to_thread(_replan, ReframeMethod.SMART, segments, project, clip, current.zoom)
+    return plan
 
 
 @router.patch("/clips/{clip_id}", response_model=ClipRead, responses=errors(404, 409, 422))

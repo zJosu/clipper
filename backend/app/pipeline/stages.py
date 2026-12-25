@@ -62,6 +62,7 @@ from app.services.clips import (
     publish_clips_changed,
     publish_project,
     scenes_params,
+    speakers_provider,
     svc,
     transcript_params,
     vision_frame_budget,
@@ -828,17 +829,21 @@ class SelectStage(Stage):
         translate_ok = True
         new_clips: list[Clip] = []
         n = max(1, len(proposals))
+        # Smart Crop of conversations: who speaks (voices matched to faces), only where people do not fit together
+        speakers_for = speakers_provider(settings.reframe_method, ctx.media_path, ctx.cache, ctx.visual, info,
+                                         settings.aspect_ratio, ctx.token)
         for i, p in enumerate(proposals):
             ctx.token.raise_if_cancelled()
             segments = self._segments(ctx, p.start, p.end)
             if len(segments) == 1:
+                speakers = await asyncio.to_thread(speakers_for, p.start, p.end) if speakers_for else None
                 plan = await asyncio.to_thread(
                     reframing.plan_reframe, settings.reframe_method, p.start, p.end, ctx.visual,
-                    info.width, info.height, settings.aspect_ratio,
+                    info.width, info.height, settings.aspect_ratio, speakers=speakers,
                 )
             else:
                 plan = await asyncio.to_thread(templates.replan_reframe, settings.reframe_method, segments,
-                                               ctx.visual, info, settings.aspect_ratio, 1.0)
+                                               ctx.visual, info, settings.aspect_ratio, 1.0, speakers_for)
             track = build_clip_track(transcript, segments, settings.subtitle_style) if transcript else None
             export_settings = ExportSettings(
                 aspect_ratio=settings.aspect_ratio, resolution=settings.resolution,

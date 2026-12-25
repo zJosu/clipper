@@ -25,7 +25,8 @@ exporta MP4 H.264/AAC con subtítulos dinámicos. Todo se ejecuta en tu Mac, sin
 ```
 
 Instala dependencias del sistema, crea el entorno Python 3.12 del backend, instala el frontend, descarga fuentes
-OFL, el detector facial YuNet y los modelos de IA locales. Se puede re-ejecutar sin problemas.
+OFL, el detector facial YuNet, los modelos de detección de hablante (pyannote, WeSpeaker, SFace) y los modelos de IA
+locales. Se puede re-ejecutar sin problemas.
 
 ## Ejecución
 
@@ -57,7 +58,7 @@ Si arrancas el backend a mano (`uv run uvicorn app.main:app --port N`) con la in
 3. **Elige qué analizar.** Tras añadir la fuente aparecen las instrucciones, los tramos opcionales y los ajustes de generación. Puedes seleccionar capítulos o marcar intervalos sobre el storyboard. Por defecto se procesa el vídeo entero.
 4. **Genera los clips.** Pulsa **Generate clips** para ver el progreso por etapa. **Queue** permite seguir los trabajos, cancelarlos y reintentar los que lo admiten.
 5. **Revisa los resultados.** Escucha las propuestas, consulta sus puntuaciones, abre la fuente o la transcripción y decide qué clips conservar. **Library** reúne clips de todos tus proyectos.
-6. **Edita y exporta.** En el editor puedes dividir o reordenar fragmentos, ajustar encuadre, transiciones, zoom, subtítulos y textos, y deshacer los cambios. **Render preview** genera una vista con FFmpeg. Revisa el clip y su atribución antes de exportar MP4 y subtítulos. También puedes preparar los textos de publicación por plataforma.
+6. **Edita y exporta.** En el editor puedes dividir o reordenar fragmentos, ajustar encuadre, transiciones, zoom, subtítulos y textos, y deshacer los cambios. **Render preview** genera una vista con FFmpeg. Revisa el clip y su atribución antes de exportar MP4 y subtítulos. También puedes preparar los textos de publicación por plataforma. En las conversaciones, el encuadre **Smart** corta a quien habla. Usa **Framing → Recompute smart camera** para recalcularlo en clips ya creados.
 7. **Pantalla dividida (opcional).** En **Framing → Split screen** apilas el clip con un vídeo de relleno en bucle y sin sonido: tres bucles *satisfying* generados en el Mac (bolas que rebotan, la bola que crece y «escapa del anillo»), un vídeo que subas (por ejemplo gameplay) o el vídeo de otro proyecto. Eliges qué parte de la altura ocupa el clip, si el relleno va abajo o arriba y en qué segundo empieza. Los subtítulos se colocan en la costura. También puedes fijarlo en los ajustes de generación para que todos los clips nuevos lo lleven.
 8. **Motion graphics (pestaña Viral).** La IA elige las palabras clave de cada clip y las hace aparecer con un emoji justo cuando se dicen; además hay una barra de progreso y una llamada a la acción final. Tres estilos (pop, clean, neon) y color de acento. Se generan solas en los clips nuevos (desactivable en los ajustes) y se renderizan con HyperFrames (requiere Node 22.19+; los scripts lo instalan).
 9. **Reutiliza tu marca.** Crea una plantilla en **Templates** con tu marca de agua, intro y outro y aplícala a los clips seleccionados.
@@ -96,7 +97,7 @@ Ver [ARCHITECTURE.md](ARCHITECTURE.md). Resumen:
 - **Backend** (`backend/`): FastAPI + SQLModel/SQLite, pipeline por etapas con caché de artefactos, JobManager
   persistente con cancelación y recuperación tras reinicio, WebSockets para progreso en tiempo real.
 - **IA**: mlx-whisper (timestamps por palabra), PySceneDetect + OpenCV (movimiento, nitidez, caras YuNet,
-  saliencia, máscara de HUD), Ollama `qwen3.5:9b` (análisis semántico y descripción de keyframes).
+  saliencia, máscara de HUD), sherpa-onnx + pyannote/WeSpeaker + SFace (quién habla, para Smart Crop), Ollama `qwen3.5:9b` (análisis semántico y descripción de keyframes).
 - **Vídeo**: FFmpeg (recorte preciso, reencuadre dinámico, subtítulos ASS con libass, loudnorm, VideoToolbox).
 - **Frontend** (`frontend/`): Next.js + TypeScript estricto + Tailwind + shadcn/ui + lucide-react.
 

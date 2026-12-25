@@ -49,4 +49,21 @@ fi
 echo "Face detector (OpenCV Zoo YuNet):"
 fetch "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" \
       "$MODELS/face_detection_yunet_2023mar.onnx"
+
+echo "Active speaker detection (Smart Crop of conversations):"
+fetch "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" \
+      "$MODELS/face_recognition_sface_2021dec.onnx"          # SFace, Apache 2.0
+SK="https://github.com/k2-fsa/sherpa-onnx/releases/download"
+fetch "$SK/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx" \
+      "$MODELS/speaker-embedding-wespeaker-resnet34.onnx"    # WeSpeaker, Apache 2.0
+if [[ -s "$MODELS/speaker-segmentation-pyannote-3.0.onnx" ]]; then
+  echo "  ✓ speaker-segmentation-pyannote-3.0.onnx"
+else
+  echo "  ↓ speaker-segmentation-pyannote-3.0.onnx"           # pyannote segmentation 3.0, MIT
+  SEGD="$(mktemp -d)"
+  curl -fsSL --retry 3 -o "$SEGD/seg.tar.bz2" "$SK/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+  tar xjf "$SEGD/seg.tar.bz2" -C "$SEGD"
+  mv "$SEGD/sherpa-onnx-pyannote-segmentation-3-0/model.onnx" "$MODELS/speaker-segmentation-pyannote-3.0.onnx"
+  rm -rf "$SEGD"
+fi
 echo "Assets ready."

@@ -14,6 +14,7 @@ import type {
   JobRead,
   MotionSpec,
   PublishTextsRequest,
+  ReframePlan,
   Storyboard,
   StoryboardRequest,
   SuggestHookResponse,
@@ -62,6 +63,7 @@ export const apiV2 = {
     suggestHook: (id: string) =>
       apiFetch<SuggestHookResponse>(`/api/clips/${enc(id)}/suggest-hook`, { method: "POST" }),
     suggestZooms: (id: string) => apiFetch<ZoomEvent[]>(`/api/clips/${enc(id)}/suggest-zooms`, { method: "POST" }),
+    smartReframe: (id: string) => apiFetch<ReframePlan>(`/api/clips/${enc(id)}/smart-reframe`, { method: "POST" }),
     suggestMotion: (id: string) =>
       apiFetch<MotionSpec>(`/api/clips/${enc(id)}/suggest-motion`, { method: "POST" }),
   },

@@ -22,6 +22,7 @@
  *   Source ranges  useProjectsSourceRanges(projectIds)              → Map<projectId, SourceRangeMap[]> (shares ['project', id])
  *   Suggestions    useSuggestHook(opts?)                            → Mutation<SuggestHookResponse, string /* clip id *\/>
  *                  useSuggestZooms(opts?)                           → Mutation<ZoomEvent[], string /* clip id *\/>
+ *                  useSmartReframe(opts?)                           → Mutation<ReframePlan, string /* clip id *\/>
  *                  useSuggestMotion(opts?)                          → Mutation<MotionSpec, string /* clip id *\/>
  *
  * Mutations accept `{ silent?: boolean }` like the v1 hooks (skip the global error toast).
@@ -346,6 +347,14 @@ export function useSuggestZooms({ silent = false }: MutationOpts = {}) {
   return useMutation({
     meta: { silent },
     mutationFn: (clipId: string) => apiV2.clips.suggestZooms(clipId),
+  });
+}
+
+/** POST /api/clips/{id}/smart-reframe → a fresh Smart Crop plan (cuts to the speaker in conversations; not saved). */
+export function useSmartReframe({ silent = false }: MutationOpts = {}) {
+  return useMutation({
+    meta: { silent },
+    mutationFn: (clipId: string) => apiV2.clips.smartReframe(clipId),
   });
 }
 

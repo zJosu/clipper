@@ -93,6 +93,43 @@ class VisualSignals(Model):
     samples: list[VisualSample] = Field(default_factory=list)
 
 
+class PersonBox(Model):
+    """One person (face identity) visible in a speaker-track frame: normalized face box."""
+
+    person: int
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class SpeakerTurn(Model):
+    """Who speaks when (source time): the diarized voice and, when it could be matched, the face it belongs to."""
+
+    start: float
+    end: float
+    voice: int
+    person: int | None = None
+
+
+class SpeakerTrack(Model):
+    """Active-speaker analysis of one source range (Smart Crop of conversations).
+
+    ``frames[k]`` = people visible at ``start + k / fps``; ``turns`` = diarized voices mapped to those people
+    (lip motion vs. voice timing, aggregated over all the turns of a voice)."""
+
+    version: int = 1
+    start: float
+    end: float
+    fps: float
+    frames: list[list[PersonBox]] = Field(default_factory=list)
+    turns: list[SpeakerTurn] = Field(default_factory=list)
+
+    @property
+    def mapped(self) -> bool:
+        return any(t.person is not None for t in self.turns)
+
+
 class SilenceInterval(Model):
     start: float
     end: float

@@ -1,11 +1,27 @@
 "use client";
 
-import { ArrowUpDown, Crosshair, Diamond, Hand, Info, Plus, RotateCcw, Rows2, ScanFace, Shrink, Trash2 } from "lucide-react";
+import {
+  ArrowUpDown,
+  Crosshair,
+  Diamond,
+  Hand,
+  Info,
+  Loader2,
+  MessagesSquare,
+  Plus,
+  RotateCcw,
+  Rows2,
+  ScanFace,
+  Shrink,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
 import type { ComponentType } from "react";
 
 import { FillerPicker } from "@/components/fillers/filler-picker";
 import { Button } from "@/components/ui/button";
 import { REFRAME_METHOD_LABELS } from "@/lib/api/constants";
+import { useSmartReframe } from "@/lib/api/hooks-v2";
 import type { ReframeMethod } from "@/lib/api/types";
 import { formatTimestamp } from "@/lib/format";
 import { DEFAULT_SPLIT_BOTTOM, DEFAULT_SPLIT_TOP } from "@/lib/geometry";
@@ -17,7 +33,11 @@ import { useEditorActions } from "../use-editor-actions";
 import { Section, SliderField } from "./fields";
 
 const METHODS: Array<{ id: ReframeMethod; icon: ComponentType<{ className?: string }>; description: string }> = [
-  { id: "smart", icon: ScanFace, description: "A smoothed virtual camera follows faces and motion." },
+  {
+    id: "smart",
+    icon: ScanFace,
+    description: "A smoothed virtual camera follows faces and motion, frames conversations and cuts to whoever speaks.",
+  },
   { id: "center", icon: Crosshair, description: "Static crop from the centre of the frame." },
   { id: "manual", icon: Hand, description: "You place the frame; keyframes move it over time." },
   { id: "fit", icon: Shrink, description: "Whole frame over a blurred copy of itself. Nothing is cropped." },
@@ -25,6 +45,46 @@ const METHODS: Array<{ id: ReframeMethod; icon: ComponentType<{ className?: stri
 ];
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/** What the smart camera follows (ReframePlan.source), in words. */
+function trackingLabel(source: string | null | undefined): string | null {
+  if (!source) return null;
+  if (source.includes("speaker")) return "cuts to whoever is speaking";
+  if (source.includes("group")) return "frames the conversation as a group";
+  if (source.includes("two_shot")) return "keeps both people in frame";
+  if (source.startsWith("faces")) return "follows faces";
+  if (source.startsWith("motion")) return "follows motion";
+  if (source.startsWith("saliency")) return "follows the most salient area";
+  return null;
+}
+
+/** Recompute the Smart Crop of the clip now (faces, conversation, active speaker). Undoable like any edit. */
+function RecomputeSmart() {
+  const { store } = useEditor();
+  const draft = useDraft();
+  const smart = useSmartReframe({ silent: true });
+  const run = async () => {
+    const saved = await store.flush();
+    if (!saved) {
+      toast.error("Save your changes first", { description: store.getState().error?.message });
+      return;
+    }
+    try {
+      const plan = await smart.mutateAsync(store.clipId);
+      store.update("reframe", { ...plan, zoom: draft.reframe.zoom }, { coalesce: "smart-reframe" });
+      const what = trackingLabel(plan.source);
+      toast.success("Smart camera updated", { description: what ? `It ${what}.` : undefined });
+    } catch (err) {
+      toast.error("Couldn't recompute the smart camera", { description: err instanceof Error ? err.message : String(err) });
+    }
+  };
+  return (
+    <Button variant="secondary" size="sm" className="w-full" onClick={() => void run()} disabled={smart.isPending}>
+      {smart.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <MessagesSquare aria-hidden />}
+      {smart.isPending ? "Analysing who speaks…" : "Recompute smart camera"}
+    </Button>
+  );
+}
 
 export function FramingTab() {
   const { controller, ui, store, project } = useEditor();
@@ -90,16 +150,16 @@ export function FramingTab() {
         {plan.method === "smart" && plan.keyframes.length === 0 ? (
           <p className="flex gap-1.5 rounded-md border border-warning/25 bg-warning/8 px-2.5 py-2 text-[11px] leading-relaxed text-warning">
             <Info className="mt-px size-3 shrink-0" aria-hidden />
-            No smart camera path is available for this clip yet, so it renders centred. It is recomputed from the visual
-            analysis the next time you trim the clip.
+            No smart camera path is available for this clip yet, so it renders centred. Recompute it below.
           </p>
         ) : null}
         {plan.method === "smart" && plan.keyframes.length > 0 ? (
           <p className="text-[11px] text-muted-foreground">
             {plan.keyframes.length} camera keyframe{plan.keyframes.length === 1 ? "" : "s"}
-            {plan.source ? ` · tracking ${plan.source}` : ""}. Drag the frame to take over manually.
+            {trackingLabel(plan.source) ? ` · ${trackingLabel(plan.source)}` : ""}. Drag the frame to take over manually.
           </p>
         ) : null}
+        {plan.method === "smart" ? <RecomputeSmart /> : null}
       </Section>
 
       {cropMethod ? (

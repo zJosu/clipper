@@ -320,8 +320,9 @@ def build_fake_modules(state: FakeState) -> dict[str, types.ModuleType]:
     mods["selection"].select_clips = select_clips  # type: ignore[attr-defined]
 
     # ---------------------------------------------------------------- reframing / subtitles
-    mods["reframing"].plan_reframe = lambda method, start, end, visual, w, h, aspect: ReframePlan(  # type: ignore[attr-defined]
+    mods["reframing"].plan_reframe = lambda method, start, end, visual, w, h, aspect, speakers=None: ReframePlan(  # type: ignore[attr-defined]
         method=ReframeMethod(method), keyframes=[CropKeyframe(t=0, x=0.5)])
+    mods["reframing"].wants_speakers = lambda *a, **k: False  # type: ignore[attr-defined]
     sub = mods["subtitles"]
     sub.PRESETS = {"bold_pop": SubtitleStyle(), "clean": SubtitleStyle(preset="clean", uppercase=False)}  # type: ignore[attr-defined]
 

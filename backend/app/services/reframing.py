@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from app.core.errors import AppError, ErrorCode
 from app.logging_setup import ctx
-from app.schemas.analysis import VisualSample, VisualSignals
+from app.schemas.analysis import SpeakerTrack, VisualSample, VisualSignals
 from app.schemas.common import AspectRatio, ReframeMethod
 from app.schemas.editing import CropKeyframe, ReframePlan, SplitRegion
 
@@ -33,6 +33,9 @@ MEDIAN_WINDOW_S = 1.0  # temporal (weighted) median filter width
 MIN_KEYFRAME_GAP_S = 0.5
 MAX_KEYFRAMES = 60
 RDP_EPSILON = 0.004  # normalized position tolerance of the keyframe simplification
+SPEAKER_MIN_SHOT_S = 1.5  # speaker shots shorter than this are absorbed (no cut for a quick "yes")
+SPEAKER_SHOT_KEYFRAMES = 8  # camera keyframes inside one speaker shot (it still follows the person smoothly)
+CUT_HOLD_S = 0.001  # keyframe just before a cut holds the previous framing (FFmpeg / preview interpolate linearly)
 GROUP_MIN_REL_H = 0.55  # a face this tall relative to the tallest one belongs to the conversation
 GROUP_FIT = 0.95  # the group fits when its faces span at most this share of the crop width
 GROUP_MIN_SHARE = 0.6  # conversation mode: the group fits in at least this share of the samples showing it
@@ -140,8 +143,12 @@ def plan_reframe(
     src_w: int,
     src_h: int,
     aspect: AspectRatio,
+    speakers: SpeakerTrack | None = None,
 ) -> ReframePlan:
-    """Initial reframe plan for a clip. Keyframe times are clip-relative."""
+    """Initial reframe plan for a clip. Keyframe times are clip-relative.
+
+    ``speakers`` (Smart only, optional): active-speaker analysis of the range; when the people of a conversation
+    do not fit in the frame together, the camera cuts to whoever is talking."""
     if end <= start:
         raise AppError(ErrorCode.VALIDATION, f"Invalid clip range {start}–{end}")
     if method in (ReframeMethod.CENTER, ReframeMethod.MANUAL):
@@ -151,7 +158,7 @@ def plan_reframe(
     samples = _samples_in(visual, start, end)
     if method == ReframeMethod.SPLIT:
         return _plan_split(samples, aspect, src_w / src_h)
-    return _plan_smart(samples, start, end, src_w, src_h, aspect)
+    return _plan_smart(samples, start, end, src_w, src_h, aspect, speakers)
 
 
 # ----- smart
@@ -347,8 +354,124 @@ def group_target(boxes: Sequence[tuple[float, float, float, float]], crop_w: flo
     return (ext[0] + ext[1]) / 2, ext[2]
 
 
+def _conversation(samples: Sequence[VisualSample], half_w: float
+                  ) -> tuple[list[tuple[float, float, float] | None], bool, bool]:
+    """(group extent per sample, conversation that fits in the crop, conversation that does NOT fit)."""
+    extents = [group_extent(s.face_boxes) for s in samples]
+    multi = [e for e in extents if e is not None]
+    if not samples or len(multi) < 0.3 * len(samples):
+        return extents, False, False
+    fitting = sum(1 for e in multi if e[1] - e[0] <= 2 * half_w * GROUP_FIT)
+    fits = fitting >= GROUP_MIN_SHARE * len(multi)
+    return extents, fits, not fits
+
+
+def wants_speakers(visual: VisualSignals | None, start: float, end: float, src_w: int, src_h: int,
+                   aspect: AspectRatio) -> bool:
+    """Whether a Smart plan of this range would use an active-speaker analysis: several people talking who do not
+    fit in the frame together (callers skip the costly analysis otherwise)."""
+    samples = _samples_in(visual, start, end)
+    if len(samples) < 2:
+        return False
+    cw, _ch = crop_size(src_w, src_h, aspect)
+    return _conversation(samples, cw / (2 * src_w))[2]
+
+
+def speaker_shots(track: SpeakerTrack, start: float, end: float,
+                  min_shot: float = SPEAKER_MIN_SHOT_S) -> list[tuple[float, float, int]]:
+    """(start, end, person) shots in clip time: who to show, following the matched voices. Silences and unmatched
+    voices keep the current shot; shots shorter than ``min_shot`` are absorbed by the previous one."""
+    n = len(track.frames)
+    if n == 0 or end <= start:
+        return []
+    dt = 1.0 / track.fps
+    active: list[int | None] = []
+    for k in range(n):
+        t = track.start + k * dt
+        who = None
+        for turn in track.turns:
+            if turn.person is not None and turn.start <= t < turn.end:
+                visible = any(pb.person == turn.person for pb in track.frames[k])
+                if visible:
+                    who = turn.person
+                    break
+        active.append(who)
+    first = next((p for p in active if p is not None), None)
+    if first is None:
+        return []
+    runs: list[list[float | int]] = []  # [start, end, person] in clip time
+    current = first
+    for k, p in enumerate(active):
+        if p is not None:
+            current = p
+        t0 = max(0.0, track.start + k * dt - start)
+        t1 = min(end - start, t0 + dt)
+        if t1 <= t0:
+            continue
+        if runs and runs[-1][2] == current:
+            runs[-1][1] = t1
+        else:
+            runs.append([t0, t1, current])
+    if not runs:
+        return []
+    runs[0][0] = 0.0
+    runs[-1][1] = end - start
+    merged: list[list[float | int]] = []
+    for r in runs:
+        if merged and (r[1] - r[0] < min_shot or merged[-1][2] == r[2]):
+            merged[-1][1] = r[1]  # too short (or same person again): keep the previous shot
+        elif not merged and r[1] - r[0] < min_shot and len(runs) > 1:
+            merged.append([r[0], r[1], r[2]])  # resolved below with the next shot
+        else:
+            merged.append(list(r))
+    if len(merged) > 1 and merged[0][1] - merged[0][0] < min_shot:
+        merged[1][0] = 0.0
+        merged.pop(0)
+    return [(round(float(a), 3), round(float(b), 3), int(p)) for a, b, p in merged]
+
+
+def _plan_speakers(track: SpeakerTrack, start: float, end: float, lo_x: float, hi_x: float, lo_y: float,
+                   hi_y: float) -> list[CropKeyframe] | None:
+    """Keyframes that cut to the person talking (and follow them smoothly within a shot)."""
+    shots = speaker_shots(track, start, end)
+    if len(shots) < 2:
+        return None  # one person all along: the regular Smart plan does the same, with more signals
+    keyframes: list[CropKeyframe] = []
+    for t0, t1, person in shots:
+        ts: list[float] = []
+        xs: list[float] = []
+        ys: list[float] = []
+        for k, frame in enumerate(track.frames):
+            t = track.start + k / track.fps - start
+            if t < t0 or t >= t1:
+                continue
+            box = next((pb for pb in frame if pb.person == person), None)
+            if box is not None:
+                ts.append(t - t0)
+                xs.append(min(max(box.x + box.w / 2, 0.0), 1.0))
+                ys.append(min(max(box.y + box.h / 2, 0.0), 1.0))
+        if not ts:
+            continue
+        ws = [1.0] * len(ts)
+        fx = moving_average(ts, median_filter(ts, xs, ws), ws)
+        fy = moving_average(ts, median_filter(ts, ys, ws), ws)
+        px = simulate_camera(ts, fx, lo_x, hi_x, start_pos=fx[0])
+        py = simulate_camera(ts, fy, lo_y, hi_y, start_pos=fy[0])
+        shot = path_to_keyframes(ts, px, py, max_keyframes=SPEAKER_SHOT_KEYFRAMES)
+        if keyframes:
+            prev = keyframes[-1]
+            hold = round(t0 - CUT_HOLD_S, 3)
+            if hold > prev.t:
+                keyframes.append(CropKeyframe(t=hold, x=prev.x, y=prev.y))
+        keyframes.extend(CropKeyframe(t=_q(t0 + k.t), x=k.x, y=k.y) for k in shot)
+    if len(keyframes) < 2:
+        return None
+    keyframes[0] = CropKeyframe(t=0, x=keyframes[0].x, y=keyframes[0].y)
+    return keyframes
+
+
 def _plan_smart(samples: list[VisualSample], start: float, end: float, src_w: int, src_h: int,
-                aspect: AspectRatio) -> ReframePlan:
+                aspect: AspectRatio, speakers: SpeakerTrack | None = None) -> ReframePlan:
     if len(samples) < 2:
         log.info("smart reframe: not enough visual samples, using center", extra=ctx(start=start, end=end))
         return _center_plan(ReframeMethod.SMART, source="center")
@@ -374,10 +497,14 @@ def _plan_smart(samples: list[VisualSample], start: float, end: float, src_w: in
     ws: list[float] = []
     # conversation: two or more prominent faces that fit in the crop most of the time → frame the group (not the
     # biggest face, usually the interviewer closest to the camera), also on samples where it is slightly wider
-    extents = [group_extent(s.face_boxes) for s in samples]
-    multi = [e for e in extents if e is not None]
-    fitting = sum(1 for e in multi if e[1] - e[0] <= 2 * half_w * GROUP_FIT)
-    conversation = len(multi) >= 0.3 * n and fitting >= GROUP_MIN_SHARE * len(multi)
+    extents, conversation, wide_conversation = _conversation(samples, half_w)
+    if wide_conversation and speakers is not None and speakers.mapped:
+        # the people talking do not fit together: cut to whoever speaks (voices matched to faces)
+        kfs_speakers = _plan_speakers(speakers, start, end, lo_x, hi_x, lo_y, hi_y)
+        if kfs_speakers:
+            log.info("smart reframe planned", extra=ctx(samples=n, keyframes=len(kfs_speakers), source="speaker",
+                                                       start=start, end=end))
+            return ReframePlan(method=ReframeMethod.SMART, keyframes=kfs_speakers, source="faces+speaker")
     for s, ext in zip(samples, extents, strict=True):
         tx, ty = s.interest.x, s.interest.y
         if conversation and ext is not None and ext[1] - ext[0] <= 2 * half_w * GROUP_MAX_OVERFLOW:

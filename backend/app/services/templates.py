@@ -54,6 +54,7 @@ from app.schemas.editing import CropKeyframe, ExportSettings, ReframePlan, Subti
 from app.schemas.media import MediaInfo
 from app.services import autoedit
 from app.services.clips import (
+    SpeakersFor,
     clip_segments,
     effective_config,
     ensure_subtitle_track,
@@ -64,6 +65,7 @@ from app.services.clips import (
     needs_translation,
     project_cache,
     project_settings,
+    project_speakers,
     save_app_settings,
     svc,
 )
@@ -370,8 +372,10 @@ def replan_reframe(
     info: MediaInfo,
     aspect: AspectRatio,
     zoom: float,
+    speakers_for: SpeakersFor | None = None,
 ) -> ReframePlan:
-    """``plan_reframe`` for a (possibly multi-segment) clip; keyframes in output time with hard cuts."""
+    """``plan_reframe`` for a (possibly multi-segment) clip; keyframes in output time with hard cuts.
+    ``speakers_for`` gives the active-speaker analysis of a source range (Smart Crop of conversations)."""
     reframing = svc("reframing")
     if method in (ReframeMethod.SPLIT, ReframeMethod.FIT, ReframeMethod.CENTER, ReframeMethod.MANUAL):
         longest = max(segments, key=lambda s: s.end - s.start)
@@ -382,8 +386,9 @@ def replan_reframe(
     first: ReframePlan | None = None
     offset = 0.0
     for seg in segments:
-        p: ReframePlan = reframing.plan_reframe(method, seg.start, seg.end, visual, info.width, info.height,
-                                                aspect)
+        p: ReframePlan = reframing.plan_reframe(
+            method, seg.start, seg.end, visual, info.width, info.height, aspect,
+            speakers=speakers_for(seg.start, seg.end) if speakers_for else None)
         first = first or p
         kfs = sorted(p.keyframes, key=lambda k: k.t) or [CropKeyframe(t=0, x=0.5, y=0.5)]
         if keyframes:
@@ -464,8 +469,9 @@ def apply_template(
     if template.reframe_method is not None and template.reframe_method != current.method:
         if signals.info is None:
             raise AppError(ErrorCode.CONFLICT, "The source video has not been imported yet", recoverable=True)
-        plan = replan_reframe(template.reframe_method, segments, signals.visual, signals.info,
-                              clip_aspect(clip, project), current.zoom)
+        aspect = clip_aspect(clip, project)
+        plan = replan_reframe(template.reframe_method, segments, signals.visual, signals.info, aspect, current.zoom,
+                              project_speakers(project, template.reframe_method, aspect, signals.visual))
         clip.reframe = plan.model_dump(mode="json")
 
     # ---- transitions on cuts

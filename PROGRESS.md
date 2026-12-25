@@ -380,12 +380,36 @@ datos en `data/v2-int*`; nunca `data/` ni los puertos 8000/3000).
   a elegir Smart en Framing.
 - 576 pruebas unitarias del backend, 281 del frontend, lint y tipos.
 
+## Smart crop por voces: la cámara corta a quien habla (2026-12-25)
+
+- Si los interlocutores NO caben juntos en el recorte vertical (p. ej. entrevistador + dos invitadas), Smart Crop
+  analiza quién habla y corta a esa persona (`source` = `faces+speaker`). Si caben, se mantiene el encuadre de grupo.
+- `services/speakers.py`:
+  - Diarización por clip (±4 s de contexto) con sherpa-onnx: segmentación pyannote 3.0 (MIT) + embeddings
+    WeSpeaker ResNet34 (Apache 2.0), clustering rápido con umbral 0,8. Diarizar el vídeo entero separaba de más
+    o agrupaba por género.
+  - Personas: caras YuNet con landmarks a 12,5 fps; identidades con SFace (OpenCV, Apache 2.0) para seguir a
+    cada persona aunque se mueva.
+  - Movimiento de labios: diferencia del parche de la boca alineado por landmarks, menos la de los ojos (descuenta
+    movimientos de cabeza y cambios de luz).
+  - Voz → persona: evidencia relativa dentro de cada fotograma (actividad de la persona frente a las demás), media
+    por voz y emparejamiento uno a uno. Las voces sin evidencia clara (por ejemplo, alguien fuera de plano) no se asignan.
+  - Resultado en caché (`speakers`). Cualquier fallo devuelve `None` y se usa el encuadre anterior.
+- Reencuadre: planos de al menos 1,5 s (los turnos cortos se absorben), cámara suavizada dentro de cada plano y
+  corte seco entre planos.
+- Coste: ~8–14 s por clip de conversación de 35 s (solo cuando hace falta). Modelos (~40 MB) descargados por
+  `scripts/fetch_assets.sh`, sin subir al repositorio.
+- API: `POST /api/clips/{id}/smart-reframe` recalcula la cámara Smart sin guardar. En el editor, **Framing → Smart
+  → Recompute smart camera** la aplica (se puede deshacer). Los clips ya creados no se recalculan solos.
+- Clip real «clasista» (tres personas): planos entrevistador → invitada de la gorra → entrevistador → invitada →
+  entrevistador → amiga. La mayoría de frases quedan en la persona correcta; una frase corta del entrevistador se
+  atribuye a la invitada.
+- 584 pruebas unitarias del backend, 281 del frontend, lint y tipos.
+
 ## Pendiente
-- Smart crop con hablante activo: cuando los interlocutores no caben juntos (tres personas separadas) sigue
-  encuadrando la cara más grande. Plan: diarización de voces + asignar cada voz a una cara.
+- Smart crop por voces: falta revisarlo en el navegador. Fallará con caras de perfil o tapadas y con dos voces a la vez.
 - Motion graphics y reproducción única: falta revisar en el navegador (verificado por tipos, lint, API y render real).
 - Pantalla dividida: falta revisar la interfaz del editor en el navegador (verificada por tipos, lint y la API).
-- Repetir la prueba real con OpenAI cuando la cuenta tenga crédito.
 - El análisis LLM es la etapa más larga en vídeos largos (10 ventanas × ~50 s en 36 min); posible mejora:
   ventanas más grandes con contexto mayor o menos tokens de salida por momento.
 - Las traducciones en segundo plano tras un PATCH viven en memoria: si la app se cierra antes de terminar, el clip
