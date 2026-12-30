@@ -396,3 +396,11 @@ def test_split_region_must_lie_inside_the_frame() -> None:
     bad = SplitRegion.model_construct(x=0.0, y=1.0, w=0.5, h=0.5)  # e.g. a stored legacy value
     with pytest.raises(AppError):
         _region_crop(bad, 1920, 1080, 1080, 960)
+
+
+def test_smart_plan_does_not_frame_the_empty_wall_between_two_far_faces() -> None:
+    # interest point on the wall between two people who do not fit together; faces are in only part of the samples
+    faces = [(0.12, 0.3, 0.1, 0.2), (0.70, 0.3, 0.1, 0.2)]
+    samples = [_sample(i / 5, 0.46, faces=faces) for i in range(30)]
+    plan = rf.plan_reframe(ReframeMethod.SMART, 0, 6, _signals(samples), 1920, 1080, AspectRatio.VERTICAL)
+    assert all(abs(k.x - 0.17) < 0.1 or abs(k.x - 0.75) < 0.1 for k in plan.keyframes)

@@ -576,6 +576,10 @@ def _plan_smart(samples: list[VisualSample], start: float, end: float, src_w: in
             if area_b >= 0.95 * area_a:
                 big.sort(key=lambda b: abs(_face_center(b)[0] - s.interest.x))
             tx, ty = _face_center(big[0])
+        elif len(s.face_boxes) >= 2 and not any(b[0] <= tx <= b[0] + b[2] for b in s.face_boxes):
+            # several people far apart and the interest point fell on the empty wall between them: frame the face
+            # nearest to it instead of nothing
+            tx, ty = min((_face_center(b) for b in s.face_boxes), key=lambda c: abs(c[0] - s.interest.x))
         ts.append(s.t - start)
         xs.append(min(max(tx, 0.0), 1.0))
         ys.append(min(max(ty, 0.0), 1.0))
