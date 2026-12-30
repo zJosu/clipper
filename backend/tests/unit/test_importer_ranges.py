@@ -49,6 +49,18 @@ def _have_ffmpeg() -> bool:
 needs_ffmpeg = pytest.mark.skipif(not _have_ffmpeg(), reason="ffmpeg not available")
 
 
+def _have_request_size() -> bool:
+    """Ranged downloads use FFmpeg's HTTP ``-request_size`` option, which older builds do not have."""
+    if not _have_ffmpeg():
+        return False
+    out = subprocess.run([get_settings().ffmpeg_bin, "-hide_banner", "-h", "protocol=http"], capture_output=True,
+                         text=True, check=False)
+    return "request_size" in out.stdout
+
+
+needs_request_size = pytest.mark.skipif(not _have_request_size(), reason="FFmpeg without HTTP -request_size")
+
+
 def _ffmpeg(*args: str) -> None:
     subprocess.run([get_settings().ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
@@ -317,7 +329,7 @@ def range_server(tmp_path: Path) -> Iterator[tuple[str, Path, list[str]]]:
         server.shutdown()
 
 
-@needs_ffmpeg
+@needs_request_size
 def test_url_ranges_download_cut_and_join(range_server: tuple[str, Path, list[str]], tmp_path: Path,
                                           monkeypatch: pytest.MonkeyPatch) -> None:
     base, root, reqs = range_server
