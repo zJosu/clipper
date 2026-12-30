@@ -34,7 +34,7 @@
   /* keywords */
   .kw { position: absolute; left: 40px; right: 40px; text-align: center; opacity: 0; will-change: transform, opacity; }
   .kw .emoji { display: block; font-size: 120px; line-height: 1.05; margin-bottom: 6px; }
-  .kw .word { display: inline-block; line-height: 1.02; overflow-wrap: anywhere; }
+  .kw .word { display: inline-block; line-height: 1.02; overflow-wrap: normal; }
 
   .style-pop .kw .word { font-family: "ClipperPop", sans-serif; font-weight: 900; font-size: 128px; text-transform: uppercase;
     color: var(--accent); -webkit-text-stroke: 12px #000; paint-order: stroke fill; letter-spacing: -2px;
@@ -123,6 +123,15 @@
     stage.style.transform = "scale(" + k + ")";
     root.appendChild(stage);
 
+    // A long word must shrink to stay on one line: breaking it mid-word ("RECONCILIATI/ONS") looks like a bug.
+    // capacity = how many characters of the longest word fit in the 1000 px keyword box at the base size
+    function fitWord(node, styleName, text) {
+      var base = { pop: 128, clean: 96, neon: 170 }[styleName] || 128;
+      var cap = { pop: 9, clean: 11, neon: 6 }[styleName] || 9;
+      var longest = String(text).split(/\s+/).reduce(function (m, w) { return Math.max(m, w.length); }, 1);
+      if (longest > cap) node.style.fontSize = Math.max(base * 0.45, Math.floor(base * cap / longest)) + "px";
+    }
+
     tl = gsap.timeline({ paused: true });
 
     var keywords = Array.isArray(spec.keywords) ? spec.keywords.slice() : [];
@@ -135,7 +144,9 @@
       box.style.top = Math.round(stageH * KEYWORD_Y) + "px";
       var emoji = kw.emoji ? el("span", "emoji", kw.emoji) : null;
       if (emoji) box.appendChild(emoji);
-      box.appendChild(el("span", "word", kw.text));
+      var word = el("span", "word", kw.text);
+      fitWord(word, style, kw.text);
+      box.appendChild(word);
       stage.appendChild(box);
       animateIn(tl, style, box, emoji, t);
       var out = Math.min(duration, t + d);

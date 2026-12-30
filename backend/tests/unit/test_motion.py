@@ -370,3 +370,9 @@ def test_motion_template_endpoints(client: TestClient) -> None:
     if motion.gsap_file().is_file():
         assert client.get("/api/media/motion/gsap.min.js").status_code == 200
 
+
+
+def test_template_shrinks_long_keywords_instead_of_breaking_them() -> None:
+    html = motion.template_file().read_text(encoding="utf-8")
+    assert "function fitWord(" in html and "fitWord(word, style, kw.text)" in html
+    assert "overflow-wrap: anywhere" not in html  # a word is never split mid-word
