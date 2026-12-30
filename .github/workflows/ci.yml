@@ -13,7 +13,10 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libgl1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1
+      - uses: FedericoCarboni/setup-ffmpeg@v3  # recent static FFmpeg with libass (Ubuntu's apt build is older)
+      - run: ./scripts/fetch_assets.sh  # OFL subtitle fonts and the face detector, not stored in git
+        working-directory: .
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen
       - run: uv run ruff check app tests scripts
