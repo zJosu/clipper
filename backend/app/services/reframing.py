@@ -510,9 +510,13 @@ def _plan_smart(samples: list[VisualSample], start: float, end: float, src_w: in
         if conversation and ext is not None and ext[1] - ext[0] <= 2 * half_w * GROUP_MAX_OVERFLOW:
             tx, ty = (ext[0] + ext[1]) / 2, ext[2]
         elif two_shot and len(s.face_boxes) >= 2:
+            # the two faces do not fit in the crop: their midpoint is usually an empty wall between them, so
+            # frame one face. The bigger one wins; on a tie, the one the interest point (motion/saliency) is nearest
             big = sorted(s.face_boxes, key=lambda b: b[2] * b[3], reverse=True)[:2]
-            (ax, ay), (bx, by) = _face_center(big[0]), _face_center(big[1])
-            tx, ty = (ax + bx) / 2, (ay + by) / 2
+            area_a, area_b = big[0][2] * big[0][3], big[1][2] * big[1][3]
+            if area_b >= 0.95 * area_a:
+                big.sort(key=lambda b: abs(_face_center(b)[0] - s.interest.x))
+            tx, ty = _face_center(big[0])
         ts.append(s.t - start)
         xs.append(min(max(tx, 0.0), 1.0))
         ys.append(min(max(ty, 0.0), 1.0))

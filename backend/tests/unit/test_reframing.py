@@ -225,13 +225,23 @@ def test_smart_plan_keyframe_cap() -> None:
         assert abs(b.x - a.x) / (b.t - a.t) <= rf.MAX_SPEED + 2e-3
 
 
-def test_smart_plan_two_faces_far_apart_centers_between() -> None:
+def test_smart_plan_two_faces_far_apart_frames_one_face_not_the_wall() -> None:
+    # faces at x=0.15 and x=0.85 do not fit in a 9:16 crop of a 16:9 frame (0.316 wide): the midpoint (0.5)
+    # would show an empty wall, so the camera must sit on one of the faces
     faces = [(0.1, 0.3, 0.1, 0.2), (0.8, 0.3, 0.1, 0.2)]
     samples = [_sample(i / 5, 0.15, faces=faces, spread=0.8) for i in range(50)]
     plan = rf.plan_reframe(ReframeMethod.SMART, 0, 10, _signals(samples), 1920, 1080, AspectRatio.VERTICAL)
     assert plan.method == ReframeMethod.SMART  # never auto-switches method
     assert plan.source is not None and "two_shot" in plan.source
-    assert plan.keyframes[0].x == pytest.approx(0.5, abs=0.02)
+    # equal faces: the one nearest to the interest point (x=0.15) wins
+    assert plan.keyframes[0].x == pytest.approx(0.15, abs=0.02)
+
+
+def test_smart_plan_two_faces_far_apart_prefers_the_bigger_face() -> None:
+    faces = [(0.1, 0.3, 0.05, 0.1), (0.75, 0.2, 0.15, 0.3)]  # the right one is much bigger
+    samples = [_sample(i / 5, 0.15, faces=faces, spread=0.8) for i in range(50)]
+    plan = rf.plan_reframe(ReframeMethod.SMART, 0, 10, _signals(samples), 1920, 1080, AspectRatio.VERTICAL)
+    assert plan.keyframes[0].x == pytest.approx(0.825, abs=0.02)
 
 
 def test_group_target() -> None:
