@@ -22,7 +22,8 @@ Why Clipper is built the way it is. Each entry: decision, reason, trade-off.
 
 ## 5. Whisper in a subprocess, plus a hallucination filter
 - Subprocess: cancellable, memory is returned to the OS when it ends.
-- Whisper invents text on silence/music. A filter (repetition, low probability, no-speech, compression ratio) drops those segments, validated on several runs because Whisper is not deterministic. Missing a doubtful phrase is preferred over subtitling text that was never said.
+- Whisper invents text on silence and music ("Thank you.", credits lines, stray symbols). `no_speech_prob` turned out to be useless with large-v3-turbo (measured ~1e-10 on both music and clear dialogue), so `services/hallucination.py` combines weaker signals per segment: decoding evidence (word probabilities, avg logprob, temperature fallback, compression ratio), lexical evidence (known hallucinations, text without letters, wrong script), context (is there confident speech nearby?) and audio evidence (overlap with silences, steady music-like loudness).
+- Confident segments are never dropped, so real short utterances survive. The filter was validated over several runs because Whisper is not deterministic. Missing a doubtful phrase is preferred over subtitling text that was never said.
 
 ## 6. Shared reframing geometry between backend and frontend
 - `services/reframing.py` and `frontend/src/lib/geometry.ts` implement the same crop maths, locked by shared JSON fixtures, so the live editor preview matches the FFmpeg render.
