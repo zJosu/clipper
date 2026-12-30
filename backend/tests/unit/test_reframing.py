@@ -404,3 +404,11 @@ def test_smart_plan_does_not_frame_the_empty_wall_between_two_far_faces() -> Non
     samples = [_sample(i / 5, 0.46, faces=faces) for i in range(30)]
     plan = rf.plan_reframe(ReframeMethod.SMART, 0, 6, _signals(samples), 1920, 1080, AspectRatio.VERTICAL)
     assert all(abs(k.x - 0.17) < 0.1 or abs(k.x - 0.75) < 0.1 for k in plan.keyframes)
+
+
+def test_smart_plan_starts_on_the_last_shot_when_the_source_cuts_in_the_first_second() -> None:
+    wide = [(0.12, 0.3, 0.1, 0.2), (0.77, 0.3, 0.1, 0.2)]
+    samples = [_sample(0.0, 0.85, faces=wide), _sample(0.2, 0.88, faces=wide)]
+    samples += [_sample(0.4 + i / 5, 0.4, faces=[(0.34, 0.3, 0.1, 0.2)]) for i in range(40)]
+    plan = rf.plan_reframe(ReframeMethod.SMART, 0, 8.4, _signals(samples), 1920, 1080, AspectRatio.VERTICAL)
+    assert plan.keyframes[0].x == pytest.approx(0.4, abs=0.06)

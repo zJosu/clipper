@@ -585,6 +585,12 @@ def _plan_smart(samples: list[VisualSample], start: float, end: float, src_w: in
         ys.append(min(max(ty, 0.0), 1.0))
         ws.append(max(0.05, min(1.0, s.interest.weight)))
 
+    # the source cut to another camera in the first second: the frames before the cut are not where the action is
+    lead = [i for i, t in enumerate(ts) if t <= ts[0] + 1.0]
+    lead_jumps = [i for i in lead[1:] if abs(xs[i] - xs[i - 1]) > CAMERA_CUT_JUMP]
+    if lead_jumps:
+        for i in range(lead_jumps[-1]):
+            xs[i], ys[i] = xs[lead_jumps[-1]], ys[lead_jumps[-1]]
     # robust (median) then smooth (weighted moving average) target track
     fx = moving_average(ts, median_filter(ts, xs, ws), ws)
     fy = moving_average(ts, median_filter(ts, ys, ws), ws)
