@@ -35,6 +35,13 @@ MAX_KEYFRAMES = 60
 RDP_EPSILON = 0.004  # normalized position tolerance of the keyframe simplification
 SPEAKER_MIN_SHOT_S = 1.5  # speaker shots shorter than this are absorbed (no cut for a quick "yes")
 SPEAKER_SHOT_KEYFRAMES = 8  # camera keyframes inside one speaker shot (it still follows the person smoothly)
+GLIDE_LEAD_S = 0.2  # the camera starts moving this long before the new speaker's turn begins
+GLIDE_MIN_S = 0.7  # a glide between two speakers lasts at least this long...
+GLIDE_PER_WIDTH_S = 2.0  # ...plus this many seconds per unit of travelled source width...
+GLIDE_MAX_S = 1.4  # ...and never more than this
+GLIDE_STEPS = 6  # keyframes of one glide: FFmpeg interpolates linearly, so the ease is baked into the samples
+CAMERA_CUT_JUMP = 0.10  # a person's face jumping this far between two analysis frames = the source switched camera
+CAMERA_CUT_MATCH_S = 0.6  # a speaker change this close to a camera cut of the source is a cut too, not a pan
 CUT_HOLD_S = 0.001  # keyframe just before a cut holds the previous framing (FFmpeg / preview interpolate linearly)
 GROUP_MIN_REL_H = 0.55  # a face this tall relative to the tallest one belongs to the conversation
 GROUP_FIT = 0.95  # the group fits when its faces span at most this share of the crop width
@@ -430,13 +437,61 @@ def speaker_shots(track: SpeakerTrack, start: float, end: float,
     return [(round(float(a), 3), round(float(b), 3), int(p)) for a, b, p in merged]
 
 
+def camera_cuts(track: SpeakerTrack, start: float, end: float) -> list[float]:
+    """Clip-time moments where the source video itself switches camera: every visible face jumps at once between two
+    analysis frames (people only walk a few percent of the frame in 0.08 s), or nobody is recognised any more."""
+    cuts: list[float] = []
+    for k in range(1, len(track.frames)):
+        prev = {pb.person: pb for pb in track.frames[k - 1]}
+        cur = track.frames[k]
+        if not prev or not cur:
+            continue
+        jumps = []
+        for pb in cur:
+            before = prev.get(pb.person)
+            if before is not None:
+                dx = abs((pb.x + pb.w / 2) - (before.x + before.w / 2))
+                dy = abs((pb.y + pb.h / 2) - (before.y + before.h / 2))
+                scale = max(pb.w, before.w) / max(1e-6, min(pb.w, before.w))
+                jumps.append(max(dx, dy) > CAMERA_CUT_JUMP or scale > 1.4)
+        if all(jumps):  # every shared face jumped, or nobody is in common: a different shot
+            cuts.append(track.start + k / track.fps - start)
+    return [t for t in cuts if 0 < t < end - start]
+
+
+def _smoothstep(u: float) -> float:
+    u = min(max(u, 0.0), 1.0)
+    return u * u * (3 - 2 * u)
+
+
+def _glide(keyframes: list[CropKeyframe], shot: list[CropKeyframe], t0: float, t1: float) -> list[CropKeyframe]:
+    """Keyframes of a camera move from where ``keyframes`` leaves the camera to the new speaker's framing: it starts
+    ``GLIDE_LEAD_S`` before the turn (people begin to look/lean before talking), eases in and out, and arrives
+    inside the new shot. ``keyframes`` is trimmed at the start of the move; ``shot`` (clip time) follows."""
+    ts = max(keyframes[0].t + 0.01, t0 - GLIDE_LEAD_S)
+    sx, sy = interpolate_center(keyframes, ts)
+    dist = max(abs(shot[0].x - sx), abs(shot[0].y - sy))
+    dur = min(GLIDE_MAX_S, GLIDE_MIN_S + GLIDE_PER_WIDTH_S * dist, max(0.3, (t1 - ts) * 0.8))
+    ta = ts + dur
+    ex, ey = interpolate_center(shot, ta)
+    out = [k for k in keyframes if k.t < ts]
+    out.append(CropKeyframe(t=_q(ts), x=sx, y=sy))
+    for i in range(1, GLIDE_STEPS + 1):
+        e = _smoothstep(i / GLIDE_STEPS)
+        out.append(CropKeyframe(t=_q(ts + dur * i / GLIDE_STEPS), x=_q(sx + (ex - sx) * e), y=_q(sy + (ey - sy) * e)))
+    out.extend(k for k in shot if k.t > ta)
+    return out
+
+
 def _plan_speakers(track: SpeakerTrack, start: float, end: float, lo_x: float, hi_x: float, lo_y: float,
                    hi_y: float) -> list[CropKeyframe] | None:
-    """Keyframes that cut to the person talking (and follow them smoothly within a shot)."""
+    """Keyframes that move to the person talking: a smooth glide when the source stays on the same camera, a cut when
+    the source itself cuts (and they follow the person smoothly within a shot)."""
     shots = speaker_shots(track, start, end)
     if len(shots) < 2:
         return None  # one person all along: the regular Smart plan does the same, with more signals
     keyframes: list[CropKeyframe] = []
+    cuts = camera_cuts(track, start, end)
     for t0, t1, person in shots:
         ts: list[float] = []
         xs: list[float] = []
@@ -458,12 +513,16 @@ def _plan_speakers(track: SpeakerTrack, start: float, end: float, lo_x: float, h
         px = simulate_camera(ts, fx, lo_x, hi_x, start_pos=fx[0])
         py = simulate_camera(ts, fy, lo_y, hi_y, start_pos=fy[0])
         shot = path_to_keyframes(ts, px, py, max_keyframes=SPEAKER_SHOT_KEYFRAMES)
-        if keyframes:
+        shot_abs = [CropKeyframe(t=_q(t0 + k.t), x=k.x, y=k.y) for k in shot]
+        if keyframes and not any(abs(c - t0) <= CAMERA_CUT_MATCH_S for c in cuts):
+            keyframes = _glide(keyframes, shot_abs, t0, t1)  # same camera: pan to them like an operator would
+            continue
+        if keyframes:  # the source cut to another camera here: so do we
             prev = keyframes[-1]
             hold = round(t0 - CUT_HOLD_S, 3)
             if hold > prev.t:
                 keyframes.append(CropKeyframe(t=hold, x=prev.x, y=prev.y))
-        keyframes.extend(CropKeyframe(t=_q(t0 + k.t), x=k.x, y=k.y) for k in shot)
+        keyframes.extend(shot_abs)
     if len(keyframes) < 2:
         return None
     keyframes[0] = CropKeyframe(t=0, x=keyframes[0].x, y=keyframes[0].y)
