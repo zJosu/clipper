@@ -403,6 +403,35 @@ def snap_boundaries(
     return round(s_pad, 3), min(duration, round(e_pad, 3))
 
 
+# --------------------------------------------------------------------------- title / text cards
+CARD_BRIGHTNESS_MAX = 0.12
+CARD_MOTION_MAX = 0.01
+CARD_COLORFULNESS_MAX = 0.12
+CARD_MAX_FRACTION = 0.10
+
+
+def card_fraction(visual: VisualSignals | None, a: float, b: float) -> float:
+    """Share of the samples in ``[a, b)`` that look like a title/credits card or a black screen.
+
+    A card sample is dark, static, nearly colourless and has no face. A vertical 9:16 crop of such a frame
+    cuts the lettering (a 16:9 title is far wider than the crop window), and it is never a good short anyway.
+    """
+    if visual is None or not visual.samples:
+        return 0.0
+    chunk = [x for x in visual.samples if a <= x.t < b]
+    if not chunk:
+        return 0.0
+    cards = sum(
+        1
+        for x in chunk
+        if x.brightness < CARD_BRIGHTNESS_MAX
+        and x.motion < CARD_MOTION_MAX
+        and x.colorfulness < CARD_COLORFULNESS_MAX
+        and x.faces == 0
+    )
+    return cards / len(chunk)
+
+
 # --------------------------------------------------------------------------- range features
 @dataclass
 class RangeFeatures:
@@ -823,6 +852,7 @@ def select_clips(
 
     scored: list[Scored] = []
     dropped_instr = 0
+    dropped_cards = 0
     for cand in analysis.candidates:
         if restrictive:
             # The user restricted the content: signal-only moments cannot be verified against the request,
@@ -845,6 +875,9 @@ def select_clips(
             words=words,
         )
         if e - s < MIN_CLIP_S:
+            continue
+        if card_fraction(visual, s, e) > CARD_MAX_FRACTION:
+            dropped_cards += 1
             continue
         feats = range_features(s, e, words=words, scenes=scenes, visual=visual, audio=audio, motion_ref=motion_ref)
         scores = score_candidate(
@@ -905,6 +938,7 @@ def select_clips(
             scored=len(scored),
             unique=len(unique),
             dropped_by_instructions=dropped_instr,
+            dropped_title_cards=dropped_cards,
             selected=len(proposals),
             mode=analysis.selection_mode,
             restrictive=restrictive,

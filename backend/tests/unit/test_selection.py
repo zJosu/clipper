@@ -17,6 +17,7 @@ from app.services.selection import (
     Scored,
     WordIndex,
     auto_count,
+    card_fraction,
     dedupe,
     instructions_are_restrictive,
     lemma_set,
@@ -460,3 +461,43 @@ def test_select_clips_never_returns_overlapping_clips(speech) -> None:
         assert 15 - 1e-6 <= p.end - p.start <= 40 + 1e-6
         assert words.word_containing(p.start) is None and words.word_containing(p.end) is None
         assert p.transcript_excerpt.endswith(".")
+
+
+# --------------------------------------------------------------------------- title cards
+def _visual_with_card(duration: float, card: tuple[float, float]):
+    """Normal footage except a dark, static, colourless card (like a film title) in ``card``."""
+    v = make_visual(duration, rate=2.0, motion=0.1, brightness=0.4, colorfulness=0.5)
+    for smp in v.samples:
+        if card[0] <= smp.t < card[1]:
+            smp.brightness, smp.motion, smp.colorfulness, smp.faces = 0.06, 0.002, 0.04, 0
+    return v
+
+
+def test_card_fraction_detects_dark_static_title_card() -> None:
+    v = _visual_with_card(60.0, (10.0, 20.0))
+    assert card_fraction(v, 10.0, 20.0) == 1.0
+    assert card_fraction(v, 0.0, 10.0) == 0.0
+    assert 0.2 < card_fraction(v, 5.0, 35.0) < 0.4
+    assert card_fraction(None, 0.0, 10.0) == 0.0
+
+
+def test_card_fraction_ignores_dark_footage_with_motion_or_faces() -> None:
+    v = make_visual(20.0, rate=2.0, motion=0.1, brightness=0.05, colorfulness=0.03)  # dark night scene, moving
+    assert card_fraction(v, 0.0, 20.0) == 0.0
+    still_face = make_visual(20.0, rate=2.0, motion=0.001, brightness=0.05, colorfulness=0.03, faces=1)
+    assert card_fraction(still_face, 0.0, 20.0) == 0.0
+
+
+def test_select_clips_drops_candidates_that_contain_a_title_card(speech) -> None:
+    tr, duration = speech
+    segs = tr.segments
+    a, b = segs[0], segs[6]
+    cands = [
+        _cand(a.start, b.end, interest=95, title="Has title card"),
+        _cand(segs[15].start, segs[21].end, interest=70, title="Clean"),
+    ]
+    settings = GenerationSettings(min_duration=15, max_duration=40, clip_count="auto", min_score=0)
+    out = select_clips(_analysis(cands), transcript=tr, scenes=None,
+                       visual=_visual_with_card(duration, (a.start, b.end)), audio=None,
+                       duration=duration, settings=settings, instructions="")
+    assert [p.title for p in out] == ["Clean"]
