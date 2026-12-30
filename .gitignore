@@ -14,3 +14,5 @@ motion/node_modules/
 .env
 .DS_Store
 test-media/
+.env.*
+!.env.example
