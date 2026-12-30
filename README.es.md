@@ -1,9 +1,9 @@
 # Clipper
 
-Aplicación web **local** para convertir vídeos horizontales (YouTube autorizado o archivos propios) en clips
+Aplicación web para convertir vídeos horizontales (YouTube autorizado o archivos propios) en clips
 verticales listos para **YouTube Shorts, TikTok e Instagram Reels**. Entiende el contenido (transcripción +
-análisis visual + LLM local), propone los mejores momentos con puntuaciones heurísticas, reencuadra en 9:16 y
-exporta MP4 H.264/AAC con subtítulos dinámicos. Todo se ejecuta en tu Mac, sin APIs de pago.
+análisis visual + LLM), propone los mejores momentos con puntuaciones heurísticas, reencuadra en 9:16 y
+exporta MP4 H.264/AAC con subtítulos dinámicos. Funciona con un modelo local (Ollama) o con la API de OpenAI.
 
 > Pensada inicialmente para contenido de videojuegos (GTA VI, noticias, curiosidades, análisis), pero la
 > arquitectura es genérica: las instrucciones en lenguaje natural adaptan la selección a cualquier temática.

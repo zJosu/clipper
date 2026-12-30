@@ -3,9 +3,9 @@
 [![CI](https://github.com/zJosu/clipper/actions/workflows/ci.yml/badge.svg)](https://github.com/zJosu/clipper/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Local-first AI tool that turns long horizontal videos into vertical clips for YouTube Shorts, TikTok and Instagram Reels.**
+**AI tool that turns long horizontal videos into vertical clips for YouTube Shorts, TikTok and Instagram Reels.**
 It transcribes the video, analyses scenes, faces and audio, asks an LLM for the best moments, scores them, reframes to 9:16,
-and exports H.264/AAC MP4 with animated subtitles. Everything runs on your Mac; a cloud LLM (OpenAI) is optional.
+and exports H.264/AAC MP4 with animated subtitles. It works with a local model (Ollama) or the OpenAI API.
 
 *Leer en español: [README.es.md](README.es.md)*
 
