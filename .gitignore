@@ -16,3 +16,4 @@ motion/node_modules/
 test-media/
 .env.*
 !.env.example
+test-media-slices/
