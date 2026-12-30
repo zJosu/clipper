@@ -34,3 +34,8 @@ Why Clipper is built the way it is. Each entry: decision, reason, trade-off.
 
 ## 8. Rights workflow by design
 - The import step requires an authorisation declaration, records licence/author/source, and generates an editable attribution per clip that must be reviewed before export. Licences that cannot be verified are flagged rather than assumed.
+
+## 9. Title and credits cards are filtered out before ranking
+- A first demo run on a film proposed a clip that contained the title card. Root cause: the LLM only sees the transcript and keyframe captions, and nothing in the selection stage looked at what the frame actually was; the 9:16 crop of a 16:9 title then cut the lettering.
+- Fix (`services/selection.py::card_fraction`): a sample is a "card" if it is dark, static, nearly colourless and has no face. Candidates with more than 10 % card samples are dropped before scoring and counted in the log (`dropped_title_cards`). Unit tests cover the detector, dark footage that is not a card (motion or faces), and the end-to-end drop.
+- Trade-off: a deliberately dark, still, colourless scene would be skipped too. Better than shipping a clip with cut-off text.
