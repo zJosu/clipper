@@ -9,9 +9,9 @@ and exports H.264/AAC MP4 with animated subtitles. It works with a local model (
 
 *Leer en español: [README.es.md](README.es.md)*
 
-![Clipper demo: paste a link, get scored moments, 16:9 to 9:16 with captions, edit and export](docs/demo.webp)
+![Clipper: paste a link, get scored moments, 16:9 to 9:16 with captions that follow who speaks](docs/demo.webp)
 
-<sub>[Watch as MP4](docs/demo.mp4). Source video: ["Duco CEO on Agentic AI: Automating Reconciliations & Killing Spreadsheets"](https://www.youtube.com/watch?v=L2zJ8Mq_t4I) by Financial IT, licensed [CC BY](https://creativecommons.org/licenses/by/3.0/) (changes: cropped to vertical, captions and graphics added by Clipper).</sub>
+<sub>[Watch as MP4](docs/demo.mp4). Sample video: ["Duco CEO on Agentic AI: Automating Reconciliations & Killing Spreadsheets"](https://www.youtube.com/watch?v=L2zJ8Mq_t4I) by Financial IT, licensed [CC BY](https://creativecommons.org/licenses/by/3.0/). Cropped to vertical, with captions and graphics added.</sub>
 
 ## Features
 
