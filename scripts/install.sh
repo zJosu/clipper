@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ClipStudio AI — one-shot installer for macOS (Apple Silicon).
+# Clipper — one-shot installer for macOS (Apple Silicon).
 # Installs system tools with Homebrew, the Python backend (uv, Python 3.12), the Next.js frontend,
 # local AI models (Ollama LLM + Whisper) and open-licensed assets. Safe to re-run.
 set -euo pipefail

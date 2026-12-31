@@ -99,7 +99,7 @@ def create_app() -> FastAPI:
         set_job_manager(manager)
         app.state.jobs = manager
         await manager.start()
-        log.info("ClipStudio AI backend ready", extra=ctx(data_dir=str(settings.data_dir),
+        log.info("Clipper backend ready", extra=ctx(data_dir=str(settings.data_dir),
                                                           ffmpeg=settings.ffmpeg_bin))
         try:
             yield
@@ -108,7 +108,7 @@ def create_app() -> FastAPI:
             set_job_manager(None)
 
     app = FastAPI(
-        title="ClipStudio AI",
+        title="Clipper",
         version=app_version(),
         description="Local API that turns horizontal videos into vertical short clips. "
                     "Errors use `{\"error\": {code, message, recoverable, details}}`.",

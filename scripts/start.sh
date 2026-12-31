@@ -28,6 +28,6 @@ trap cleanup INT TERM EXIT
 (cd "$ROOT/frontend" && npx next start -p "$WEB_PORT") &
 
 sleep 2
-echo "ClipStudio AI → http://localhost:$WEB_PORT   (API docs: http://127.0.0.1:$PORT/docs)"
+echo "Clipper → http://localhost:$WEB_PORT   (API docs: http://127.0.0.1:$PORT/docs)"
 command -v open >/dev/null && open "http://localhost:$WEB_PORT" || true
 wait
