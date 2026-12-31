@@ -367,7 +367,6 @@ export function NewProjectPanel() {
         </TabsContent>
       </Tabs>
 
-      {!showModes && <p className="text-center text-xs tracking-wide text-muted-foreground">Runs on your Mac · free · no uploads</p>}
       {showOptions && <div className="space-y-5 rounded-2xl border border-border bg-card p-4 sm:p-6">
         <InstructionsField value={instructions} onChange={setInstructions} />
 
@@ -424,7 +423,7 @@ export function NewProjectPanel() {
           <p className="text-xs text-muted-foreground" aria-live="polite">
             {(mode === "single" ? blocker : batchBlocker) ??
               (mode === "single"
-                ? "Ready. Processing runs locally — you can leave this page while it works."
+                ? "Ready. You can leave this page while it works."
                 : `Ready. ${batchUrls.length} project${batchUrls.length === 1 ? "" : "s"} will be queued and processed one after another.`)}
           </p>
           {mode === "single" ? (
