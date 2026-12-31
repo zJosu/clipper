@@ -1,6 +1,6 @@
 # Roadmap
 
-Small, ordered tasks to get Clipper ready to show publicly. The repo stays private until the owner decides to publish.
+Small, ordered tasks to get Clipper ready to show publicly.
 
 - [x] 1. Add MIT LICENSE and responsible-use notice
 - [x] 2. Review screenshots (Blender CC BY films only) and tighten `.gitignore`

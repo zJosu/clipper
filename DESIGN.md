@@ -16,7 +16,7 @@ segura y sobria — inspirada en el espíritu de Klap, **sin copiar** su marca, 
   (con su duración, p. ej. "2h49") y una miniatura vertical de uno de sus clips (con subtítulo quemado), y una
   palabra en violeta. Si el usuario aún no tiene proyectos, las miniaturas se sustituyen por formas neutras
   ilustrativas (no imágenes falsas). Subtítulo de una línea. **Una sola barra**: "Paste a YouTube link or drop a
-  video" + botón negro "Generate". Debajo, una línea discreta: "Runs on your Mac · free · no uploads".
+  video" + botón negro "Generate".
   Instrucciones IA, tramos opcionales, lote de URLs y ajustes avanzados aparecen **después** de pegar el enlace
   / soltar el archivo (revelado progresivo), no antes.
 - Debajo del hero: proyectos recientes en tarjetas sobrias con miniatura grande.

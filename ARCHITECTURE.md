@@ -1,4 +1,4 @@
-# ClipStudio AI (proyecto Clipper) — Arquitectura
+# Clipper — Arquitectura
 
 Aplicación web **local** que convierte vídeos horizontales (YouTube autorizado o archivo local) en clips verticales
 para Shorts / TikTok / Reels. Todo se ejecuta en el Mac (Apple Silicon): sin APIs de pago.
