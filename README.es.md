@@ -8,6 +8,10 @@ exporta MP4 H.264/AAC con subtítulos dinámicos. Funciona con un modelo local (
 > Pensada inicialmente para contenido de videojuegos (GTA VI, noticias, curiosidades, análisis), pero la
 > arquitectura es genérica: las instrucciones en lenguaje natural adaptan la selección a cualquier temática.
 
+https://github.com/user-attachments/assets/2993c106-02b9-4970-9b98-3a4da35a14b5
+
+<sub>Vídeo de muestra: ["Duco CEO on Agentic AI: Automating Reconciliations & Killing Spreadsheets"](https://www.youtube.com/watch?v=L2zJ8Mq_t4I) de Financial IT, con licencia [CC BY](https://creativecommons.org/licenses/by/3.0/). Recortado a vertical, con subtítulos y gráficos añadidos.</sub>
+
 ## Requisitos
 
 - macOS con Apple Silicon (probado en MacBook Air M5, 16 GB).
