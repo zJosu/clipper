@@ -44,12 +44,34 @@ Details in [ARCHITECTURE.md](ARCHITECTURE.md) (Spanish) and [docs/technical-deci
 ## Quick start (macOS, Apple Silicon)
 
 ```bash
-./scripts/install.sh   # Homebrew deps (uv, node, ffmpeg-full, deno, ollama), Python env, models
+git clone https://github.com/zJosu/clipper.git && cd clipper
+./scripts/install.sh   # Homebrew deps (uv, node, ffmpeg-full, deno, ollama), Python env, fonts and models
 ./scripts/start.sh     # builds the frontend if needed and opens http://localhost:3000
 ```
 
-API docs (OpenAPI): http://127.0.0.1:8000/docs. About 12 GB free disk is needed for models. Configuration: copy `.env.example` to `.env`.
-The full setup guide, troubleshooting table and options (ports, OpenAI provider) are in [README.es.md](README.es.md).
+The installer can be re-run safely. About 12 GB of free disk is needed for the models. API docs (OpenAPI): http://127.0.0.1:8000/docs.
+
+## How to use it
+
+1. **Import** a YouTube link, drop a local file or paste several links, then declare your authorisation for the content.
+2. **Choose what to analyse**: the whole video by default, or chapters / time ranges (only those parts are downloaded).
+3. **Generate clips** and follow the progress per stage in **Queue**.
+4. **Review** the proposed moments with their scores, source and transcript; keep the ones you like (**Library** gathers every project).
+5. **Edit and export**: split or reorder segments, adjust the crop, zooms, subtitles and on-screen text, preview with FFmpeg, then export MP4 and subtitles.
+   In conversations the *Smart* framing pans to whoever is speaking; **Framing → Recompute smart camera** redoes it on existing clips.
+
+[All screens, desktop and mobile](docs/screenshots/README.md)
+
+## Configuration
+
+Copy `.env.example` to `.env` (variables are prefixed `CLIPPER_`): data directory, FFmpeg binaries, Ollama URL, LLM / vision / Whisper models,
+concurrency limits. Generation defaults are edited in **Settings**. Ports: `CLIPPER_PORT=8100 WEB_PORT=3100 ./scripts/start.sh`.
+
+**OpenAI instead of Ollama (optional).** Put `OPENAI_API_KEY=sk-...` in `.env` (git-ignored), restart, and choose **Settings → AI provider → OpenAI API**.
+Whisper, audio and video stay on your machine; only the transcript and up to 40 small frames per video are sent. If the key fails or runs out of credit the job pauses
+with **Retry** / **Continue without AI**.
+
+More detail in [README.es.md](README.es.md) (Spanish).
 
 ## Development
 
