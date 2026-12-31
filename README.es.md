@@ -159,4 +159,4 @@ El informe queda en `/tmp/clipper-ui/report.json` y las capturas en `/tmp/clippe
 
 ## Estado
 
-Ver [PROGRESS.md](PROGRESS.md).
+Versión 0.x en desarrollo activo. Consulta el [ROADMAP](ROADMAP.md) y el [CHANGELOG](CHANGELOG.md).
